@@ -76,7 +76,10 @@ struct RunCommand: ParsableCommand {
             throw ExitCode.failure
         }
 
-        let bot = BotController(config: botConfig)
+        // Server identities are remembered beside the configuration file.
+        let identityFile = URL(fileURLWithPath: config).deletingPathExtension().path + ".known-servers.json"
+        let bot = BotController(config: botConfig,
+                                identityStore: ServerIdentityStore(fileURL: URL(fileURLWithPath: identityFile)))
         let configPath = config
         let verboseEnabled = verbose
 

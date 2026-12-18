@@ -67,10 +67,15 @@ public final class BotController: NSObject {
     private var lastBotPostByChannel: [UInt32: Date] = [:]
     private let applicationInfo = WiredApplicationInfo.current().overriding(name: "WiredBot")
 
+    private let identityStore: ServerIdentityStore?
+
     // MARK: - Init
 
-    public init(config: BotConfig) {
+    /// - Parameter identityStore: where server identities are remembered; without it any
+    ///   server identity is accepted.
+    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil) {
         self.config         = config
+        self.identityStore  = identityStore
         self.triggerEngine  = TriggerEngine(triggers: config.triggers)
         self.contextManager = ConversationContextManager(maxMessages: config.llm.contextMessages)
         self.llmProvider    = LLMProviderFactory.create(from: config.llm)
@@ -130,21 +135,34 @@ public final class BotController: NSObject {
         conn.status = config.identity.status
         if let icon = config.identity.icon { conn.icon = icon }
 
-        // P7 v1.3: accept any server identity fingerprint and log it.
-        // A bot has no interactive UI for trust decisions, so we accept silently
-        // and leave strict enforcement to human clients.
-        conn.serverTrustHandler = { fingerprint, isNewKey, _ in
-            if isNewKey {
-                BotLogger.info("New server identity fingerprint: \(fingerprint)")
-            } else {
-                BotLogger.debug("Server identity fingerprint: \(fingerprint)")
-            }
-            return true
-        }
-
         self.connection = conn
 
         let url = Url(withString: resolvedServerURL())
+
+        // A bot has nobody to ask: it remembers the identity seen first and refuses any other.
+        let store = identityStore
+        let server = "\(url.hostname):\(url.port)"
+        conn.serverTrustHandler = { fingerprint, _, _ in
+            guard let store else {
+                BotLogger.warning("Server identity not checked: no identity file configured")
+                return true
+            }
+            switch store.decide(fingerprint: fingerprint, host: url.hostname, port: url.port) {
+            case .known:
+                return true
+            case .recorded:
+                BotLogger.info("Recorded the identity of \(server): \(fingerprint)")
+                return true
+            case .withoutIdentity:
+                BotLogger.warning("\(server) does not prove its identity (older server)")
+                return true
+            case .refused:
+                BotLogger.error("The identity of \(server) has changed\(fingerprint.isEmpty ? " (it shows none)" : ""). "
+                    + "Not connecting. If the change is expected, remove \(server) from \(store.fileURL.path)")
+                return false
+            }
+        }
+
         BotLogger.info("Connecting to \(url.urlString())…")
         try conn.connect(withUrl: url)
     }
