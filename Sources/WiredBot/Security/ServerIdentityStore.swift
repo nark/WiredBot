@@ -40,6 +40,26 @@ public final class ServerIdentityStore {
         return stored == fingerprint ? .known : .refused
     }
 
+    /// The post-quantum identity of a server, kept beside its classical one.
+    ///
+    /// A server that never showed one may keep coming without (older server). Once one has been
+    /// seen, the same one is expected every time: its absence is refused like a change, otherwise
+    /// whoever answers at the server address could simply leave it out.
+    public func decidePostQuantum(fingerprint: String?, host: String, port: Int) -> Decision {
+        let key = "\(host):\(port)#pq"
+        let shown = fingerprint ?? ""
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let stored = known[key] else {
+            guard !shown.isEmpty else { return .withoutIdentity }
+            known[key] = shown
+            save()
+            return .recorded
+        }
+        return stored == shown ? .known : .refused
+    }
+
     private func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

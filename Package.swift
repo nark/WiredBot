@@ -32,6 +32,11 @@ let package = Package(
             ],
             path: "Sources/WiredBot"
         ),
+        .testTarget(
+            name: "WiredBotTests",
+            dependencies: ["WiredBotCore"],
+            path: "Tests/WiredBotTests"
+        ),
         .executableTarget(
             name: "WiredBotExecutable",
             dependencies: [

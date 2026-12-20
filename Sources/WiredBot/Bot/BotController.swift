@@ -42,6 +42,11 @@ public final class BotController: NSObject {
     private var eventDispatcher: EventDispatcher!
     private var isRunning: Bool = false
     private var reconnectAttempts: Int = 0
+    /// True from the moment a reconnection is scheduled until it is attempted. One failure is
+    /// reported twice (by the connection and by the failed attempt): without this, each report
+    /// scheduled its own attempt and the bot ended up logged in several times.
+    private var reconnectPending = false
+    private let reconnectLock = NSLock()
 
     // Rate limiting
     private var lastResponseDate: Date = .distantPast
@@ -128,6 +133,9 @@ public final class BotController: NSObject {
     private func connectToServer() throws {
         guard let spec = spec else { return }
 
+        // The connection being replaced must not report anything any more.
+        connection?.removeDelegate(eventDispatcher)
+
         let conn = Connection(withSpec: spec)
         conn.addDelegate(eventDispatcher)
         conn.clientInfoDelegate = self
@@ -163,8 +171,24 @@ public final class BotController: NSObject {
             }
         }
 
+        conn.postQuantumTrustHandler = { fingerprint in
+            guard let store else { return true }
+            switch store.decidePostQuantum(fingerprint: fingerprint, host: url.hostname, port: url.port) {
+            case .known, .withoutIdentity:
+                return true
+            case .recorded:
+                BotLogger.info("Recorded the post-quantum identity of \(server): \(fingerprint ?? "")")
+                return true
+            case .refused:
+                BotLogger.error("The post-quantum identity of \(server) has changed\(fingerprint == nil ? " (it shows none)" : ""). "
+                    + "Not connecting. If the change is expected, remove \(server)#pq from \(store.fileURL.path)")
+                return false
+            }
+        }
+
         BotLogger.info("Connecting to \(url.urlString())…")
         try conn.connect(withUrl: url)
+        BotLogger.info("Key exchange with \(server): \(conn.usesPostQuantumKeyExchange ? "hybrid (P-521 + ML-KEM-768)" : "classical (P-521)")")
     }
 
     private func applyLiveIdentityIfNeeded(old: IdentityConfig, new: IdentityConfig) {
@@ -244,8 +268,17 @@ public final class BotController: NSObject {
         }
     }
 
-    public func handleDisconnect(error: Error?) {
+    /// - Parameter connection: the connection that reports the loss; a report from a connection
+    ///   the bot has already replaced is ignored.
+    public func handleDisconnect(of connection: Connection? = nil, error: Error?) {
         guard isRunning else { return }
+        reconnectLock.lock()
+        let stale = connection != nil && connection !== self.connection
+        let ignored = stale || reconnectPending
+        if !ignored { reconnectPending = true }
+        reconnectLock.unlock()
+        guard !ignored else { return }
+
         let maxAttempts = config.server.maxReconnectAttempts
         if maxAttempts > 0, reconnectAttempts >= maxAttempts {
             BotLogger.error("Max reconnect attempts reached. Stopping.")
@@ -257,6 +290,9 @@ public final class BotController: NSObject {
         BotLogger.info("Reconnecting in \(Int(delay))s (attempt \(reconnectAttempts))…")
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.isRunning else { return }
+            self.reconnectLock.lock()
+            self.reconnectPending = false
+            self.reconnectLock.unlock()
             do {
                 try self.connectToServer()
             } catch {

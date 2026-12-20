@@ -20,12 +20,12 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
 
     public func connectionDidFailToConnect(connection: Connection, error: Error) {
         BotLogger.error("Failed to connect: \(error.localizedDescription)")
-        bot?.handleDisconnect(error: error)
+        bot?.handleDisconnect(of: connection, error: error)
     }
 
     public func connectionDisconnected(connection: Connection, error: Error?) {
         if let e = error { BotLogger.warning("Disconnected: \(e.localizedDescription)") } else { BotLogger.info("Disconnected") }
-        bot?.handleDisconnect(error: error)
+        bot?.handleDisconnect(of: connection, error: error)
     }
 
     public func connectionDidLogin(connection: Connection, message: P7Message) {
