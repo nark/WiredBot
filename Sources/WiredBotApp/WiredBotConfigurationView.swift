@@ -115,6 +115,8 @@ struct WiredBotConfigurationView: View {
             LLMPane()
         case .behavior:
             BehaviorPane()
+        case .memory:
+            MemoryPane()
         case .triggers:
             TriggersPane()
         case .daemon:
@@ -131,6 +133,7 @@ private enum BotSettingsPane: String, CaseIterable, Identifiable {
     case identity
     case llm
     case behavior
+    case memory
     case triggers
     case daemon
     case logs
@@ -144,6 +147,7 @@ private enum BotSettingsPane: String, CaseIterable, Identifiable {
         case .identity: return "Identity"
         case .llm: return "LLM"
         case .behavior: return "Behavior"
+        case .memory: return "Memory"
         case .triggers: return "Triggers"
         case .daemon: return "Daemon"
         case .logs: return "Logs"
@@ -157,6 +161,7 @@ private enum BotSettingsPane: String, CaseIterable, Identifiable {
         case .identity: return "person.text.rectangle"
         case .llm: return "brain.head.profile"
         case .behavior: return "switch.2"
+        case .memory: return "memorychip"
         case .triggers: return "bolt.badge.clock"
         case .daemon: return "gearshape.2"
         case .logs: return "doc.text"
@@ -400,6 +405,66 @@ private struct BehaviorPane: View {
                 Toggle("Allow spontaneous interjections", isOn: $model.config.behavior.spontaneousReply)
                 IntField("Check interval", value: $model.config.behavior.spontaneousCheckInterval, suffix: "messages")
                 NumericField("Cooldown", value: $model.config.behavior.spontaneousCooldownSeconds, suffix: "seconds")
+            }
+        }
+    }
+}
+
+private struct MemoryPane: View {
+    @EnvironmentObject private var model: WiredBotAppViewModel
+
+    private var conversationsPath: String {
+        model.configURL.deletingPathExtension().path + ".conversations.json"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Header(title: "Memory", subtitle: "Whose conversation the bot remembers, and for how long.")
+            SettingsSection("Conversations") {
+                Toggle("Keep one conversation per account", isOn: $model.config.memory.byAccount)
+                Text("Somebody who reconnects finds their conversation again. The bot's account needs the “get user info” privilege on the server; without it, a conversation ends when the user leaves.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                StringArrayField(title: "Shared accounts", values: $model.config.memory.sharedAccounts)
+                Text("Accounts several people use at once, such as guest. Their conversations always end when the user leaves.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SettingsSection("Storage on disk") {
+                Toggle("Keep conversations when the bot restarts", isOn: $model.config.memory.persist)
+                    .disabled(!model.config.memory.byAccount)
+                NumericField("Keep for", value: $model.config.memory.retentionDays, suffix: "days")
+                    .disabled(!model.config.memory.persist || !model.config.memory.byAccount)
+                FieldRow("File") {
+                    Text(conversationsPath)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                Text("The file holds what people told the bot, private messages included. Only conversations kept per account are written. Tell your users the bot remembers, and how to make it forget.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SettingsSection("Forgetting") {
+                FieldRow("Command") {
+                    TextField("!forget", text: $model.config.memory.forgetCommand)
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow("Answer") {
+                    TextField("Answer", text: $model.config.memory.forgetReply)
+                        .textFieldStyle(.roundedBorder)
+                }
+                Text("Sent alone, in chat or in private, the command deletes the sender's conversations with the bot. Leave it empty to disable it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
