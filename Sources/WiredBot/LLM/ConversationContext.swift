@@ -45,6 +45,25 @@ public final class ConversationContext {
         lastInteractionDate = .distantPast
     }
 
+    // MARK: - Keeping
+
+    /// What is written to disk for a conversation.
+    public struct Snapshot: Codable {
+        public var history: [LLMMessage]
+        public var lastInteraction: Date
+    }
+
+    public func snapshot() -> Snapshot {
+        lock.lock(); defer { lock.unlock() }
+        return Snapshot(history: history, lastInteraction: lastInteractionDate)
+    }
+
+    public func restore(_ snapshot: Snapshot) {
+        lock.lock(); defer { lock.unlock() }
+        history = snapshot.history
+        lastInteractionDate = snapshot.lastInteraction
+    }
+
     // MARK: - Thread detection
 
     /// Returns true when the gap since the last interaction exceeds `seconds`,
@@ -140,9 +159,83 @@ public final class ConversationContextManager {
     private var contexts: [String: ConversationContext] = [:]
     private let lock =       NSLock()
     private let maxMessages: Int
+    private let storeURL: URL?
+    private let retention: TimeInterval
+    private let saveQueue = DispatchQueue(label: "wiredbot.conversations")
 
-    public init(maxMessages: Int) {
+    /// The part of a key that marks a conversation kept per account. Only those are written to
+    /// disk and kept across connections: the others belong to a connection and end with it.
+    public static let accountMarker = "acct:"
+
+    /// - Parameters:
+    ///   - storeURL: where conversations kept per account are written; nil keeps them in memory only.
+    ///   - retention: age in seconds beyond which a stored message is deleted.
+    public init(maxMessages: Int, storeURL: URL? = nil, retention: TimeInterval = 0) {
         self.maxMessages = maxMessages
+        self.storeURL    = storeURL
+        self.retention   = retention
+        load()
+    }
+
+    public var isPersistent: Bool { storeURL != nil }
+
+    private func load() {
+        guard let storeURL, let data = try? Data(contentsOf: storeURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let stored = try? decoder.decode([String: ConversationContext.Snapshot].self, from: data) else {
+            BotLogger.warning("Conversations file unreadable, starting empty: \(storeURL.path)")
+            return
+        }
+        let cutoff = retention > 0 ? Date().addingTimeInterval(-retention) : Date.distantPast
+        for (key, snapshot) in stored {
+            let kept = snapshot.history.filter { $0.timestamp > cutoff }
+            guard !kept.isEmpty else { continue }
+            let ctx = ConversationContext(maxMessages: maxMessages)
+            ctx.restore(.init(history: kept, lastInteraction: snapshot.lastInteraction))
+            contexts[key] = ctx
+        }
+        BotLogger.info("Loaded \(contexts.count) conversation(s) from \(storeURL.path)")
+    }
+
+    /// Writes the conversations kept per account to disk. No-op without a store.
+    public func save() {
+        guard let storeURL else { return }
+        lock.lock()
+        let kept = contexts.filter { $0.key.contains(Self.accountMarker) }
+        lock.unlock()
+        let cutoff = retention > 0 ? Date().addingTimeInterval(-retention) : Date.distantPast
+        var stored: [String: ConversationContext.Snapshot] = [:]
+        for (key, ctx) in kept {
+            var snapshot = ctx.snapshot()
+            snapshot.history.removeAll { $0.timestamp <= cutoff }
+            if !snapshot.history.isEmpty { stored[key] = snapshot }
+        }
+        saveQueue.async {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(stored) else { return }
+            do {
+                // Created private from the start: it holds what people told the bot.
+                if !FileManager.default.fileExists(atPath: storeURL.path) {
+                    FileManager.default.createFile(atPath: storeURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                }
+                try data.write(to: storeURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storeURL.path)
+            } catch {
+                BotLogger.error("Could not write conversations: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Waits for pending writes (tests, shutdown).
+    public func flush() { saveQueue.sync {} }
+
+    /// Drops the conversations tied to a connection; those kept per account stay.
+    public func clearSessionContexts() {
+        lock.lock(); defer { lock.unlock() }
+        contexts = contexts.filter { $0.key.contains(Self.accountMarker) }
     }
 
     /// Returns (creating if needed) the context for the given key.

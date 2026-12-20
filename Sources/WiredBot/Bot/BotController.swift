@@ -46,6 +46,11 @@ public final class BotController: NSObject {
     /// reported twice (by the connection and by the failed attempt): without this, each report
     /// scheduled its own attempt and the bot ended up logged in several times.
     private var reconnectPending = false
+    private let conversationStoreURL: URL?
+    /// Account of each connected user, by connection number.
+    private var accountBySession: [UInt32: String] = [:]
+    private var accountRequested: Set<UInt32> = []
+    private let accountLock = NSLock()
     /// Set when a server was refused because its identity changed.
     private var identityRefused = false
     private let reconnectLock = NSLock()
@@ -80,14 +85,78 @@ public final class BotController: NSObject {
 
     /// - Parameter identityStore: where server identities are remembered; without it any
     ///   server identity is accepted.
-    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil) {
+    /// - Parameter conversationStoreURL: where conversations are written when
+    ///   `memory.persist` is on; without it they are never written.
+    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil, conversationStoreURL: URL? = nil) {
         self.config         = config
         self.identityStore  = identityStore
+        self.conversationStoreURL = conversationStoreURL
         self.triggerEngine  = TriggerEngine(triggers: config.triggers)
-        self.contextManager = ConversationContextManager(maxMessages: config.llm.contextMessages)
+        self.contextManager = Self.makeContextManager(config: config, storeURL: conversationStoreURL)
         self.llmProvider    = LLMProviderFactory.create(from: config.llm)
         super.init()
         self.eventDispatcher = EventDispatcher(bot: self)
+    }
+
+    private static func makeContextManager(config: BotConfig, storeURL: URL?) -> ConversationContextManager {
+        ConversationContextManager(maxMessages: config.llm.contextMessages,
+                                   storeURL: config.memory.persist ? storeURL : nil,
+                                   retention: config.memory.retentionDays * 86_400)
+    }
+
+    // MARK: - Conversation ownership
+
+    /// Records the account of a connected user, learnt from `wired.user.info`.
+    public func setAccount(_ login: String, forUser userID: UInt32) {
+        accountLock.lock(); defer { accountLock.unlock() }
+        accountBySession[userID] = login
+    }
+
+    /// Who a conversation belongs to: the account when it is known and personal, otherwise
+    /// the connection. A connection number is given again by the server to the next comer, so
+    /// conversations tied to it are dropped when the user leaves.
+    public func conversationOwner(ofUser userID: UInt32) -> String {
+        guard config.memory.byAccount else { return "\(userID)" }
+        accountLock.lock(); defer { accountLock.unlock() }
+        guard let login = accountBySession[userID], !login.isEmpty,
+              !config.memory.sharedAccounts.contains(login) else { return "\(userID)" }
+        return ConversationContextManager.accountMarker + login
+    }
+
+    public func contextKey(userID: UInt32, chatID: UInt32, isPrivate: Bool) -> String {
+        let owner = conversationOwner(ofUser: userID)
+        return isPrivate ? "private-\(owner)" : "channel-\(chatID)-\(owner)"
+    }
+
+    /// Asks the server which account a user is logged in with.
+    private func requestAccount(ofUser userID: UInt32) {
+        guard config.memory.byAccount, let connection, let spec, connection.isConnected() else { return }
+        accountLock.lock()
+        let wanted = accountBySession[userID] == nil && !accountRequested.contains(userID)
+        if wanted { accountRequested.insert(userID) }
+        accountLock.unlock()
+        guard wanted else { return }
+        let message = P7Message(withName: "wired.user.get_info", spec: spec)
+        message.addParameter(field: "wired.user.id", value: userID)
+        _ = connection.send(message: message)
+    }
+
+    /// Deletes every conversation the user has with the bot, in memory and on disk.
+    public func forgetConversations(ofUser userID: UInt32) {
+        var chats = Set(config.server.channels)
+        chats.formUnion(channelUsers.keys)
+        for chatID in chats {
+            contextManager.clearContext(for: contextKey(userID: userID, chatID: chatID, isPrivate: false))
+        }
+        contextManager.clearContext(for: contextKey(userID: userID, chatID: 0, isPrivate: true))
+        contextManager.save()
+        BotLogger.info("Forgot the conversations of \(conversationOwner(ofUser: userID))")
+    }
+
+    /// True when `text` is the command by which a user has the bot forget them.
+    public func isForgetCommand(_ text: String) -> Bool {
+        let command = config.memory.forgetCommand.trimmingCharacters(in: .whitespaces).lowercased()
+        return !command.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
     }
 
     // MARK: - Lifecycle
@@ -124,9 +193,12 @@ public final class BotController: NSObject {
         triggerEngine.reload(triggers: newConfig.triggers)
         llmProvider = LLMProviderFactory.create(from: newConfig.llm)
 
-        if oldConfig.llm.contextMessages != newConfig.llm.contextMessages {
-            contextManager = ConversationContextManager(maxMessages: newConfig.llm.contextMessages)
-            BotLogger.info("Conversation contexts reset after contextMessages change")
+        if oldConfig.llm.contextMessages != newConfig.llm.contextMessages
+            || oldConfig.memory.persist != newConfig.memory.persist
+            || oldConfig.memory.retentionDays != newConfig.memory.retentionDays {
+            contextManager.flush()
+            contextManager = Self.makeContextManager(config: newConfig, storeURL: conversationStoreURL)
+            BotLogger.info("Conversation contexts reset after a change of contextMessages or memory settings")
         }
 
         applyLiveIdentityIfNeeded(old: oldConfig.identity, new: newConfig.identity)
@@ -270,8 +342,13 @@ public final class BotController: NSObject {
         reconnectAttempts = 0
         // User numbers belong to a server session: after a reconnection the same number may be
         // somebody else, who must not inherit a conversation.
-        contextManager.clearAll()
+        // Conversations kept per account are not concerned.
+        contextManager.clearSessionContexts()
         channelUsers.removeAll()
+        accountLock.lock()
+        accountBySession.removeAll()
+        accountRequested.removeAll()
+        accountLock.unlock()
         for chatID in config.server.channels {
             BotLogger.info("Joining channel \(chatID)…")
             _ = connection.joinChat(chatID: chatID)
@@ -448,7 +525,7 @@ public final class BotController: NSObject {
             return
         }
 
-        let ctxKey   = isPrivate ? "private-\(userID)" : "channel-\(chatID)-\(userID)"
+        let ctxKey   = contextKey(userID: userID, chatID: chatID, isPrivate: isPrivate)
         let ctx      = contextManager.context(for: ctxKey)
         let userTurn = prependNick ? "\(nick): \(input)" : input
         let llmCfg   = config.llm
@@ -506,7 +583,10 @@ public final class BotController: NSObject {
                     systemPrompt: system,
                     channelAwareness: awareness,
                     userInput: userTurn,
-                    maxAgeSeconds: llmCfg.contextMaxAgeSeconds
+                    // A conversation kept on disk lives as long as the retention says.
+                    maxAgeSeconds: self.contextManager.isPersistent && ctxKey.contains(ConversationContextManager.accountMarker)
+                        ? self.config.memory.retentionDays * 86_400
+                        : llmCfg.contextMaxAgeSeconds
                 )
 
                 // ── Step 5: Call LLM ──
@@ -522,6 +602,7 @@ public final class BotController: NSObject {
                 )
                 ctx.add(role: "user", content: userTurn)
                 ctx.recordAssistantResponse(reply)
+                self.contextManager.save()
                 await MainActor.run {
                     if isPrivate {
                         self.sendPrivate(reply, to: userID)
@@ -645,14 +726,20 @@ public final class BotController: NSObject {
     public func setNick(_ nick: String, forUser userID: UInt32, in chatID: UInt32) {
         if channelUsers[chatID] == nil { channelUsers[chatID] = [:] }
         channelUsers[chatID]?[userID] = nick
+        requestAccount(ofUser: userID)
     }
 
     public func removeUser(_ userID: UInt32, from chatID: UInt32) {
         channelUsers[chatID]?.removeValue(forKey: userID)
         // The conversation ends with the presence: the server gives the number to the next comer.
+        // (A conversation kept per account has no number in its key and is left alone.)
         contextManager.clearContext(for: "channel-\(chatID)-\(userID)")
         if nick(ofUser: userID) == nil {
             contextManager.clearContext(for: "private-\(userID)")
+            accountLock.lock()
+            accountBySession.removeValue(forKey: userID)
+            accountRequested.remove(userID)
+            accountLock.unlock()
         }
     }
 
@@ -769,7 +856,7 @@ public final class BotController: NSObject {
     }
 
     public func hasActiveConversation(userID: UInt32, chatID: UInt32) -> Bool {
-        let key = "channel-\(chatID)-\(userID)"
+        let key = contextKey(userID: userID, chatID: chatID, isPrivate: false)
         return contextManager.hasActiveConversation(for: key,
                                                     timeoutSeconds: config.behavior.threadTimeoutSeconds)
     }

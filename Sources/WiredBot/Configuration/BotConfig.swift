@@ -10,6 +10,7 @@ public struct BotConfig: Codable, Equatable {
     public var identity: IdentityConfig
     public var llm: LLMConfig
     public var behavior: BehaviorConfig
+    public var memory: MemoryConfig
     public var triggers: [TriggerConfig]
     public var daemon: DaemonConfig
 
@@ -18,12 +19,13 @@ public struct BotConfig: Codable, Equatable {
         identity = IdentityConfig()
         llm      = LLMConfig()
         behavior = BehaviorConfig()
+        memory   = MemoryConfig()
         triggers = TriggerConfig.defaults
         daemon   = DaemonConfig()
     }
 
     enum CodingKeys: String, CodingKey {
-        case server, identity, llm, behavior, triggers, daemon
+        case server, identity, llm, behavior, memory, triggers, daemon
     }
 
     public init(from decoder: Decoder) throws {
@@ -32,6 +34,7 @@ public struct BotConfig: Codable, Equatable {
         identity = try c.decodeIfPresent(IdentityConfig.self, forKey: .identity) ?? IdentityConfig()
         llm      = try c.decodeIfPresent(LLMConfig.self, forKey: .llm)      ?? LLMConfig()
         behavior = try c.decodeIfPresent(BehaviorConfig.self, forKey: .behavior) ?? BehaviorConfig()
+        memory   = try c.decodeIfPresent(MemoryConfig.self, forKey: .memory)   ?? MemoryConfig()
         daemon   = try c.decodeIfPresent(DaemonConfig.self, forKey: .daemon)   ?? DaemonConfig()
 
         var decodedTriggers = try c.decodeIfPresent([TriggerConfig].self, forKey: .triggers)
@@ -312,6 +315,43 @@ public struct BehaviorConfig: Codable, Equatable {
         spontaneousReply         = try c.decodeIfPresent(Bool.self, forKey: .spontaneousReply)         ?? false
         spontaneousCheckInterval = try c.decodeIfPresent(Int.self, forKey: .spontaneousCheckInterval) ?? 5
         spontaneousCooldownSeconds = try c.decodeIfPresent(Double.self, forKey: .spontaneousCooldownSeconds) ?? 120.0
+    }
+}
+
+// MARK: - Memory
+
+/// Whose conversation a context belongs to, and whether it outlives the bot.
+public struct MemoryConfig: Codable, Equatable {
+    /// Keep one conversation per account rather than per connection, so that somebody who
+    /// reconnects finds it again. The bot's account needs the "get user info" privilege;
+    /// without it conversations stay tied to the connection and end with it.
+    public var byAccount: Bool = true
+    /// Accounts several people use at once: their conversations stay tied to the connection.
+    public var sharedAccounts: [String] = ["guest"]
+    /// Write the conversations kept per account to disk, so they survive a restart of the bot.
+    /// Off by default: the file holds what people told the bot, private messages included.
+    public var persist: Bool = false
+    /// Messages older than this are deleted from the file. It replaces
+    /// `llm.contextMaxAgeSeconds` for the conversations kept on disk.
+    public var retentionDays: Double = 30
+    /// What a user sends (alone, in chat or in private) to delete their conversations with the bot.
+    public var forgetCommand: String = "!forget"
+    public var forgetReply: String = "Done, I have forgotten our conversations."
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case byAccount, sharedAccounts, persist, retentionDays, forgetCommand, forgetReply
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        byAccount      = try c.decodeIfPresent(Bool.self, forKey: .byAccount)          ?? true
+        sharedAccounts = try c.decodeIfPresent([String].self, forKey: .sharedAccounts) ?? ["guest"]
+        persist        = try c.decodeIfPresent(Bool.self, forKey: .persist)            ?? false
+        retentionDays  = try c.decodeIfPresent(Double.self, forKey: .retentionDays)    ?? 30
+        forgetCommand  = try c.decodeIfPresent(String.self, forKey: .forgetCommand)    ?? "!forget"
+        forgetReply    = try c.decodeIfPresent(String.self, forKey: .forgetReply)      ?? "Done, I have forgotten our conversations."
     }
 }
 

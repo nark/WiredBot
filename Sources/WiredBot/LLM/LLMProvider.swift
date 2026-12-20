@@ -5,7 +5,7 @@ import Foundation
 
 // MARK: - Message model
 
-public struct LLMMessage {
+public struct LLMMessage: Codable {
     public let role: String  // "system" | "user" | "assistant"
     public let content: String
     /// Wall-clock time when this message was added. Used for temporal expiry.

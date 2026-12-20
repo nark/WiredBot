@@ -73,3 +73,114 @@ final class ConversationIsolationTests: XCTestCase {
         XCTAssertEqual(remembered(bot, "channel-1-8"), 1)
     }
 }
+
+final class ConversationMemoryTests: XCTestCase {
+    private var storeURL: URL!
+
+    override func setUp() {
+        storeURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wiredbot-conversations-\(UUID().uuidString).json")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: storeURL)
+    }
+
+    private func remembered(_ bot: BotController, _ key: String) -> Int {
+        bot.contextManager.context(for: key).buildMessages(systemPrompt: "s", userInput: "u").count - 2
+    }
+
+    func testConversationFollowsTheAccountNotTheConnection() {
+        let bot = BotController(config: BotConfig())
+        bot.setNick("Léa", forUser: 7, in: 1)
+        XCTAssertEqual(bot.contextKey(userID: 7, chatID: 1, isPrivate: false), "channel-1-7")
+
+        bot.setAccount("lea", forUser: 7)
+        let key = bot.contextKey(userID: 7, chatID: 1, isPrivate: false)
+        XCTAssertEqual(key, "channel-1-acct:lea")
+        XCTAssertEqual(bot.contextKey(userID: 7, chatID: 0, isPrivate: true), "private-acct:lea")
+        bot.contextManager.context(for: key).add(role: "user", content: "a")
+
+        // She leaves and comes back under another number: same conversation.
+        bot.removeUser(7, from: 1)
+        bot.setNick("Léa", forUser: 12, in: 1)
+        bot.setAccount("lea", forUser: 12)
+        XCTAssertEqual(bot.contextKey(userID: 12, chatID: 1, isPrivate: false), key)
+        XCTAssertEqual(remembered(bot, key), 1)
+
+        // Whoever gets number 7 next is somebody else.
+        bot.setNick("Marc", forUser: 7, in: 1)
+        XCTAssertEqual(bot.contextKey(userID: 7, chatID: 1, isPrivate: false), "channel-1-7")
+    }
+
+    func testSharedAccountsStayTiedToTheConnection() {
+        let bot = BotController(config: BotConfig())
+        bot.setNick("Visiteur", forUser: 3, in: 1)
+        bot.setAccount("guest", forUser: 3)
+        XCTAssertEqual(bot.contextKey(userID: 3, chatID: 1, isPrivate: false), "channel-1-3")
+
+        var config = BotConfig()
+        config.memory.byAccount = false
+        let other = BotController(config: config)
+        other.setAccount("lea", forUser: 3)
+        XCTAssertEqual(other.contextKey(userID: 3, chatID: 1, isPrivate: true), "private-3")
+    }
+
+    func testNothingIsWrittenUnlessAsked() {
+        let bot = BotController(config: BotConfig(), conversationStoreURL: storeURL)
+        bot.setAccount("lea", forUser: 7)
+        bot.contextManager.context(for: bot.contextKey(userID: 7, chatID: 1, isPrivate: false)).add(role: "user", content: "a")
+        bot.contextManager.save()
+        bot.contextManager.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storeURL.path))
+    }
+
+    func testConversationsPerAccountSurviveARestartAndCanBeForgotten() throws {
+        var config = BotConfig()
+        config.memory.persist = true
+        config.memory.retentionDays = 30
+
+        let bot = BotController(config: config, conversationStoreURL: storeURL)
+        bot.setNick("Léa", forUser: 7, in: 1)
+        bot.setAccount("lea", forUser: 7)
+        bot.setNick("Visiteur", forUser: 8, in: 1)
+        bot.setAccount("guest", forUser: 8)
+        let lea = bot.contextKey(userID: 7, chatID: 0, isPrivate: true)
+        bot.contextManager.context(for: lea).add(role: "user", content: "recent")
+        bot.contextManager.context(for: lea).restore(.init(history: [
+            LLMMessage(role: "user", content: "too old", timestamp: Date().addingTimeInterval(-40 * 86_400)),
+            LLMMessage(role: "user", content: "recent")
+        ], lastInteraction: Date()))
+        bot.contextManager.context(for: bot.contextKey(userID: 8, chatID: 1, isPrivate: false)).add(role: "user", content: "visitor")
+        bot.contextManager.save()
+        bot.contextManager.flush()
+
+        // Private to the bot's account; the visitor's conversation and the old message are not in it.
+        let attributes = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let written = try String(contentsOf: storeURL, encoding: .utf8)
+        XCTAssertTrue(written.contains("recent"))
+        XCTAssertFalse(written.contains("visitor"))
+        XCTAssertFalse(written.contains("too old"))
+
+        // Another run of the bot, another connection number for her.
+        let later = BotController(config: config, conversationStoreURL: storeURL)
+        later.setNick("Léa", forUser: 2, in: 1)
+        later.setAccount("lea", forUser: 2)
+        XCTAssertEqual(remembered(later, later.contextKey(userID: 2, chatID: 0, isPrivate: true)), 1)
+
+        XCTAssertTrue(later.isForgetCommand("  !FORGET "))
+        XCTAssertFalse(later.isForgetCommand("!forget me"))
+        later.forgetConversations(ofUser: 2)
+        later.contextManager.flush()
+        XCTAssertEqual(remembered(later, "private-acct:lea"), 0)
+        XCTAssertFalse(try String(contentsOf: storeURL, encoding: .utf8).contains("recent"))
+    }
+
+    func testOldConfigurationFileStillLoads() throws {
+        let config = try JSONDecoder().decode(BotConfig.self, from: Data(#"{"server": {"url": "wired://a@b:1"}}"#.utf8))
+        XCTAssertTrue(config.memory.byAccount)
+        XCTAssertFalse(config.memory.persist)
+        XCTAssertEqual(config.memory.sharedAccounts, ["guest"])
+    }
+}

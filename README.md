@@ -327,6 +327,23 @@ The LLM decides entirely on its own whether to join the conversation. No keyword
 
 ---
 
+### `memory`
+
+Whose conversation a context belongs to, and whether it outlives the bot.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `byAccount` | bool | `true` | Keep one conversation per account rather than per connection, so somebody who reconnects finds it again. The bot's account needs the *get user info* privilege; without it conversations stay tied to the connection and end when the user leaves. |
+| `sharedAccounts` | [string] | `["guest"]` | Accounts several people use at once. Their conversations stay tied to the connection. |
+| `persist` | bool | `false` | Write the conversations kept per account to `<config name>.conversations.json` beside the configuration file, so they survive a restart of the bot. |
+| `retentionDays` | number | `30` | Messages older than this are deleted from the file. For conversations kept on disk it replaces `llm.contextMaxAgeSeconds`. |
+| `forgetCommand` | string | `"!forget"` | Sent alone, in chat or in private, it deletes the sender's conversations with the bot, in memory and on disk. Empty disables it. |
+| `forgetReply` | string | | The bot's answer to that command. |
+
+With `persist` on, the file holds what people told the bot, private messages included. It is readable by the bot's system account only (mode 0600). Tell your users the bot remembers, and how to make it forget.
+
+A conversation tied to a connection is dropped when the user leaves and when the bot reconnects: the server gives connection numbers again to the next comers.
+
 ### `triggers`
 
 Array of custom triggers. Each trigger is a JSON object.

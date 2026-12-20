@@ -24,6 +24,12 @@ public final class ChatEventHandler {
 
         BotLogger.debug("[\(chatID)] <\(nick)/\(userID)> \(text)")
 
+        if bot.isForgetCommand(text) {
+            bot.forgetConversations(ofUser: userID)
+            bot.sendChat(bot.config.memory.forgetReply, to: chatID)
+            return
+        }
+
         // Always feed the passive buffer (enables spontaneous interjection)
         bot.trackMessage(nick: nick, text: text, chatID: chatID)
 
@@ -79,6 +85,12 @@ public final class ChatEventHandler {
         let nick = bot.nick(ofUser: userID) ?? "User\(userID)"
         guard !bot.shouldIgnore(nick: nick) else { return }
         BotLogger.debug("[private-\(userID)] <\(nick)> \(text)")
+
+        if bot.isForgetCommand(text) {
+            bot.forgetConversations(ofUser: userID)
+            bot.sendPrivate(bot.config.memory.forgetReply, to: userID)
+            return
+        }
 
         if let match = bot.triggerEngine.match(input: text, nick: nick, chatID: 0, isPrivate: true) {
             if match.trigger.useLLM {

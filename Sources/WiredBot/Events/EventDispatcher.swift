@@ -86,6 +86,11 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
             bot.userHandler.handleUserJoin(message: message, bot: bot, connection: connection)
         case "wired.chat.user_leave":
             bot.userHandler.handleUserLeave(message: message, bot: bot, connection: connection)
+        case "wired.user.info":
+            if let userID = message.uint32(forField: "wired.user.id"),
+               let login = message.string(forField: "wired.user.login") {
+                bot.setAccount(login, forUser: userID)
+            }
         case "wired.chat.user_status", "wired.chat.user_icon":
             bot.userHandler.handleUserStatus(message: message, bot: bot)
 
