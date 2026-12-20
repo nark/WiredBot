@@ -268,6 +268,10 @@ public final class BotController: NSObject {
     public func handleLogin(connection: Connection) {
         BotLogger.info("Logged in as '\(config.identity.nick)' (userID: \(connection.userID ?? 0))")
         reconnectAttempts = 0
+        // User numbers belong to a server session: after a reconnection the same number may be
+        // somebody else, who must not inherit a conversation.
+        contextManager.clearAll()
+        channelUsers.removeAll()
         for chatID in config.server.channels {
             BotLogger.info("Joining channel \(chatID)…")
             _ = connection.joinChat(chatID: chatID)
@@ -645,6 +649,11 @@ public final class BotController: NSObject {
 
     public func removeUser(_ userID: UInt32, from chatID: UInt32) {
         channelUsers[chatID]?.removeValue(forKey: userID)
+        // The conversation ends with the presence: the server gives the number to the next comer.
+        contextManager.clearContext(for: "channel-\(chatID)-\(userID)")
+        if nick(ofUser: userID) == nil {
+            contextManager.clearContext(for: "private-\(userID)")
+        }
     }
 
     public func nick(ofUser userID: UInt32, in chatID: UInt32) -> String? {
