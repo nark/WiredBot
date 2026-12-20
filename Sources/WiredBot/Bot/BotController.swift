@@ -46,6 +46,8 @@ public final class BotController: NSObject {
     /// reported twice (by the connection and by the failed attempt): without this, each report
     /// scheduled its own attempt and the bot ended up logged in several times.
     private var reconnectPending = false
+    /// Set when a server was refused because its identity changed.
+    private var identityRefused = false
     private let reconnectLock = NSLock()
 
     // Rate limiting
@@ -98,7 +100,16 @@ public final class BotController: NSObject {
         self.spec = loadedSpec
         self.isRunning = true
 
-        try connectToServer()
+        do {
+            try connectToServer()
+        } catch {
+            // A server that is down when the bot starts is retried like a lost connection.
+            // A refused identity is not: at launch, somebody is there to read the error.
+            guard !identityRefused else { throw error }
+            BotLogger.error("Could not connect: \(error.localizedDescription)")
+            handleDisconnect(error: error)
+            guard isRunning else { throw error }
+        }
         RunLoop.main.run()
     }
 
@@ -150,7 +161,7 @@ public final class BotController: NSObject {
         // A bot has nobody to ask: it remembers the identity seen first and refuses any other.
         let store = identityStore
         let server = "\(url.hostname):\(url.port)"
-        conn.serverTrustHandler = { fingerprint, _, _ in
+        conn.serverTrustHandler = { [unowned self] fingerprint, _, _ in
             guard let store else {
                 BotLogger.warning("Server identity not checked: no identity file configured")
                 return true
@@ -167,11 +178,12 @@ public final class BotController: NSObject {
             case .refused:
                 BotLogger.error("The identity of \(server) has changed\(fingerprint.isEmpty ? " (it shows none)" : ""). "
                     + "Not connecting. If the change is expected, remove \(server) from \(store.fileURL.path)")
+                self.identityRefused = true
                 return false
             }
         }
 
-        conn.postQuantumTrustHandler = { fingerprint in
+        conn.postQuantumTrustHandler = { [unowned self] fingerprint in
             guard let store else { return true }
             switch store.decidePostQuantum(fingerprint: fingerprint, host: url.hostname, port: url.port) {
             case .known, .withoutIdentity:
@@ -182,6 +194,7 @@ public final class BotController: NSObject {
             case .refused:
                 BotLogger.error("The post-quantum identity of \(server) has changed\(fingerprint == nil ? " (it shows none)" : ""). "
                     + "Not connecting. If the change is expected, remove \(server)#pq from \(store.fileURL.path)")
+                self.identityRefused = true
                 return false
             }
         }
@@ -265,6 +278,13 @@ public final class BotController: NSObject {
             let sub = P7Message(withName: "wired.board.subscribe_boards", spec: spec)
             _ = connection.send(message: sub)
             BotLogger.info("Subscribed to board broadcasts")
+
+            // File uploads are only known through the server's event stream, which the
+            // account must be allowed to read ("view events" privilege).
+            if triggerEngine.hasEnabledTrigger(forEventType: "file_uploaded") {
+                _ = connection.send(message: P7Message(withName: "wired.event.subscribe", spec: spec))
+                BotLogger.info("Asked for server events, to announce uploads (the account needs the \"view events\" privilege)")
+            }
         }
     }
 
@@ -342,6 +362,44 @@ public final class BotController: NSObject {
         lastResponseDate = Date()
         lastBotPostByChannel[chatID] = Date()
         BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
+    }
+
+    /// Send a private message to a user, with the same rate limiting and truncation as chat.
+    public func sendPrivate(_ text: String, to userID: UInt32) {
+        guard let connection, connection.isConnected() else { return }
+
+        let wait = config.behavior.rateLimitSeconds - Date().timeIntervalSince(lastResponseDate)
+        if wait > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                self?.sendPrivateNow(text, to: userID)
+            }
+        } else {
+            sendPrivateNow(text, to: userID)
+        }
+    }
+
+    private func sendPrivateNow(_ text: String, to userID: UInt32) {
+        guard let connection, let spec, connection.isConnected() else {
+            BotLogger.warning("[private-\(userID)] not connected — message dropped")
+            return
+        }
+        let maxLen = config.behavior.maxResponseLength
+        let body   = text.count > maxLen ? String(text.prefix(maxLen - 1)) + "…" : text
+
+        let msg = P7Message(withName: "wired.message.send_message", spec: spec)
+        msg.addParameter(field: "wired.user.id", value: userID)
+        msg.addParameter(field: "wired.message.message", value: body)
+        _ = connection.send(message: msg)
+        lastResponseDate = Date()
+        BotLogger.debug("[private-\(userID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
+    }
+
+    /// The nick of a user in any channel the bot has joined.
+    public func nick(ofUser userID: UInt32) -> String? {
+        for (_, users) in channelUsers {
+            if let nick = users[userID] { return nick }
+        }
+        return nil
     }
 
     public func fireEventTrigger(_ match: EventTriggerMatch, defaultChatID: UInt32? = nil) {
@@ -460,7 +518,13 @@ public final class BotController: NSObject {
                 )
                 ctx.add(role: "user", content: userTurn)
                 ctx.recordAssistantResponse(reply)
-                await MainActor.run { self.sendChat(reply, to: chatID) }
+                await MainActor.run {
+                    if isPrivate {
+                        self.sendPrivate(reply, to: userID)
+                    } else {
+                        self.sendChat(reply, to: chatID)
+                    }
+                }
 
             } catch {
                 BotLogger.error("[\(ctxKey)] LLM error: \(error.localizedDescription)")

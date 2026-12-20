@@ -46,7 +46,8 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
     }
 
     public func connectionDidReceiveError(connection: Connection, message: P7Message) {
-        BotLogger.warning("Server error: \(message.description)")
+        let reason = message.string(forField: "wired.error.string") ?? message.description
+        BotLogger.warning("Server error: \(reason)")
     }
 
     // MARK: - Routing
@@ -61,6 +62,9 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
             bot.chatHandler.handleMe(message: message, bot: bot)
         case "wired.chat.topic":
             bot.chatHandler.handleTopic(message: message, bot: bot)
+
+        case "wired.message.message":
+            bot.chatHandler.handlePrivate(message: message, bot: bot)
 
         case "wired.message.broadcast":
             let body = message.string(forField: "wired.message.broadcast") ?? ""
@@ -97,9 +101,9 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
         case "wired.board.reaction_added":
             bot.boardHandler.handleReactionAdded(message: message, bot: bot)
 
-        // Transfers / files
-        case "wired.transfer.upload_file", "wired.transfer.upload":
-            bot.fileHandler.handleUpload(message: message, bot: bot)
+        // Files: the server reports a finished upload in its event stream.
+        case "wired.event.event":
+            bot.fileHandler.handleEvent(message: message, bot: bot)
 
         default:
             break

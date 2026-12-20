@@ -51,6 +51,13 @@ public final class TriggerEngine {
         lock.unlock()
     }
 
+    /// Whether some enabled trigger listens to `eventType`.
+    public func hasEnabledTrigger(forEventType eventType: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return triggers.contains { $0.isEnabled && ($0.eventTypes.contains(eventType) || $0.eventTypes.contains("all")) }
+    }
+
     /// Returns the first matching trigger for the given input, or nil.
     public func match(input: String, nick: String, chatID: UInt32, isPrivate: Bool) -> TriggerMatch? {
         lock.lock()

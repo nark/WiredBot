@@ -345,6 +345,10 @@ Array of custom triggers. Each trigger is a JSON object.
 
 Supported event types: `"chat"`, `"private"`, `"user_join"`, `"user_leave"`, `"user_status_changed"`, `"user_nick_changed"`, `"broadcast"`, `"file_uploaded"`, `"thread_added"`, `"thread_changed"`, `"board_reaction_added"`, and `"all"`.
 
+`file_uploaded` relies on the server's event stream: the bot's account needs the *view events* privilege, otherwise uploads are not announced. Only finished uploads are read from that stream.
+
+The bot remembers the identity of the server (classical and, when the server has one, post-quantum) in `<config name>.known-servers.json` beside the configuration file, and refuses a server whose identity changes. After a legitimate change, remove the server's lines from that file.
+
 Legacy behavior keys (`greetOnJoin`, `greetMessage`, `farewellOnLeave`, `farewellMessage`, `announceFileUploads`, `announceFileMessage`) are still read and migrated into triggers when an old config is loaded. Newly saved configs use triggers.
 
 **Priority order:** Triggers are tested in array order. The **first match** wins for each event type. If no chat trigger matches, the bot checks for a mention before calling the LLM.
