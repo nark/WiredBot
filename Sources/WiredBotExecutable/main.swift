@@ -43,7 +43,17 @@ struct RunCommand: ParsableCommand {
     @Flag(name: .long, help: "Enable DEBUG logging (overrides config log level)")
     var verbose: Bool = false
 
-    mutating func run() throws {
+/// The server address as it may be written to a log: the password, if the address carries one, is left out.
+    static func withoutPassword(_ address: String) -> String {
+        guard var parts = URLComponents(string: address) else {
+            // Not a well-formed address: keep only what follows the credentials.
+            return address.split(separator: "@").last.map { "wired://…@" + $0 } ?? "wired://…"
+        }
+        if parts.password != nil { parts.password = nil }
+        return parts.string ?? "wired://…"
+    }
+
+        mutating func run() throws {
         let botConfig: BotConfig
         do {
             botConfig = try ConfigLoader.load(from: config)
@@ -108,7 +118,7 @@ struct RunCommand: ParsableCommand {
         BotLogger.info("WiredBot 1.0 starting")
         BotLogger.info("Config    : \(config)")
         BotLogger.info("Spec      : \(specPath)")
-        BotLogger.info("Server    : \(botConfig.server.url)")
+        BotLogger.info("Server    : \(Self.withoutPassword(botConfig.server.url))")
         BotLogger.info("Nick      : \(botConfig.identity.nick)")
         BotLogger.info("LLM       : \(botConfig.llm.provider) / \(botConfig.llm.model)")
         BotLogger.info("Channels  : \(botConfig.server.channels)")
