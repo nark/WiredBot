@@ -39,6 +39,8 @@ public class ConfigLoader {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(config)
         try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        // The file can hold an API key and the server password: for its owner only.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
     }
 
     public static func generateDefault(at path: String) throws {

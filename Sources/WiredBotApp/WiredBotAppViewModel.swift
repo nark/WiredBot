@@ -792,12 +792,14 @@ final class WiredBotAppViewModel: ObservableObject {
     }
 
     private func reloadRunningBotIfNeeded() {
-        guard installState == .running || launchdPID != nil else {
+        // A bot started outside the application is reloaded too: its status file gives its process.
+        let pid = launchdPID ?? BotStatus.read(from: BotStatus.fileURL(forConfigAt: configURL))?.pid
+        guard installState == .running || pid != nil else {
             statusMessage = "Configuration saved"
             return
         }
 
-        guard let pid = launchdPID else {
+        guard let pid else {
             statusMessage = "Configuration saved; reload will apply on next start"
             return
         }
