@@ -466,10 +466,26 @@ public final class BotController: NSObject {
         BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
     }
 
+    /// What the model is told about formatting. The chat shows bold, italic, strikethrough,
+    /// inline code and code blocks, and nothing else.
+    static func formattingRule(allowMarkdown: Bool) -> String {
+        allowMarkdown
+            ? "FORMATTING: You may use light Markdown where it helps: **bold**, *italic*, `inline code`, and fenced "
+                + "code blocks (three backticks, each on its own line) for any code, on several lines. "
+                + "No headings, no tables, no bullet lists, no Markdown links: write addresses in full."
+            : "FORMATTING: Reply in plain text only: no Markdown, no lists, no headings."
+    }
+
     /// A reply that fits the limit: when it is too long it ends at the last whole sentence that
     /// fits, or else at the last whole word followed by an ellipsis, never in the middle of a word.
     static func fit(_ text: String, limit: Int) -> String {
         guard limit > 0, text.count > limit else { return text }
+        let cut = cutToFit(text, limit: limit)
+        // A cut inside a code block would leave the rest of the chat line shown as code.
+        return cut.components(separatedBy: "```").count % 2 == 0 ? cut + "\n```" : cut
+    }
+
+    private static func cutToFit(_ text: String, limit: Int) -> String {
         let head = String(text.prefix(limit))
         if let end = head.lastIndex(where: { ".!?".contains($0) }),
            head.distance(from: head.startIndex, to: end) >= limit / 2 {
@@ -706,9 +722,9 @@ public final class BotController: NSObject {
         // The model cannot guess the limit of the chat: without it a long answer was cut mid-sentence.
         if beh.maxResponseLength > 0 {
             parts.append("IMPORTANT: Your reply is posted as one chat message of at most \(beh.maxResponseLength) characters; "
-                + "anything longer is cut off. Give a complete answer within that length, in plain text: "
-                + "no Markdown, no lists, no headings.")
+                + "anything longer is cut off. Give a complete answer within that length.")
         }
+        parts.append(Self.formattingRule(allowMarkdown: beh.allowMarkdown))
         if beh.respondInUserLanguage {
             parts.append(
                 "IMPORTANT: Always reply in the exact same language the user writes in. " +

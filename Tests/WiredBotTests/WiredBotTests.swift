@@ -248,4 +248,22 @@ final class ConversationMemoryTests: XCTestCase {
         XCTAssertEqual(request.turns.first?["role"] as? String, "user")
         XCTAssertEqual(request.turns.first?["content"] as? String, "Léa: bonjour\nLéa: tu es là ?")
     }
+
+    func testMarkdownIsAllowedOnlyWhenTheSettingSaysSo() throws {
+        XCTAssertFalse(BotConfig().behavior.allowMarkdown)
+        XCTAssertTrue(BotController.formattingRule(allowMarkdown: false).contains("plain text"))
+        XCTAssertTrue(BotController.formattingRule(allowMarkdown: true).contains("code blocks"))
+
+        var config = BotConfig()
+        config.behavior.allowMarkdown = true
+        let copy = try JSONDecoder().decode(BotConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertTrue(copy.behavior.allowMarkdown)
+    }
+
+    /// A reply cut inside a code block closes the block.
+    func testACutCodeBlockIsClosed() {
+        let reply = "Voici le code demandé.\n```\n" + String(repeating: "print 1;\n", count: 20) + "```"
+        let cut = BotController.fit(reply, limit: 80)
+        XCTAssertEqual(cut.components(separatedBy: "```").count, 3)
+    }
 }

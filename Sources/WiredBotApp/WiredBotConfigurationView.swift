@@ -420,6 +420,7 @@ private struct BehaviorPane: View {
                 Toggle("Continue active conversations", isOn: $model.config.behavior.respondToConversation)
                 Toggle("Respond after bot posts", isOn: $model.config.behavior.respondAfterBotPost)
                 Toggle("Reply in the user's language", isOn: $model.config.behavior.respondInUserLanguage)
+                Toggle("Allow Markdown in replies (bold, italic, code)", isOn: $model.config.behavior.allowMarkdown)
                 Toggle("Ignore own messages", isOn: $model.config.behavior.ignoreOwnMessages)
             }
 

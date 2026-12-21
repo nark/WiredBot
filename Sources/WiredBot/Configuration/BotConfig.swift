@@ -250,6 +250,9 @@ public struct BehaviorConfig: Codable, Equatable {
     /// replies in the same language. The instruction is injected into the system
     /// prompt so the LLM handles detection natively.
     public var respondInUserLanguage: Bool = true
+    /// Lets the model format its replies with light Markdown (bold, italic, `code`, code blocks).
+    /// Off by default: a client that does not render it shows the raw marks.
+    public var allowMarkdown: Bool = false
 
     // MARK: Spontaneous interjection
     /// Allow the bot to join conversations without being explicitly mentioned.
@@ -269,7 +272,7 @@ public struct BehaviorConfig: Codable, Equatable {
         case announceFileUploads, announceFileMessage
         case rateLimitSeconds, maxResponseLength, ignoreOwnMessages
         case ignoredNicks, mentionKeywords, threadTimeoutSeconds
-        case respondInUserLanguage, spontaneousReply, spontaneousCheckInterval
+        case respondInUserLanguage, allowMarkdown, spontaneousReply, spontaneousCheckInterval
         case spontaneousCooldownSeconds
     }
 
@@ -287,6 +290,7 @@ public struct BehaviorConfig: Codable, Equatable {
         try c.encode(mentionKeywords, forKey: .mentionKeywords)
         try c.encode(threadTimeoutSeconds, forKey: .threadTimeoutSeconds)
         try c.encode(respondInUserLanguage, forKey: .respondInUserLanguage)
+        try c.encode(allowMarkdown, forKey: .allowMarkdown)
         try c.encode(spontaneousReply, forKey: .spontaneousReply)
         try c.encode(spontaneousCheckInterval, forKey: .spontaneousCheckInterval)
         try c.encode(spontaneousCooldownSeconds, forKey: .spontaneousCooldownSeconds)
@@ -312,6 +316,7 @@ public struct BehaviorConfig: Codable, Equatable {
         mentionKeywords          = try c.decodeIfPresent([String].self, forKey: .mentionKeywords)          ?? []
         threadTimeoutSeconds     = try c.decodeIfPresent(Double.self, forKey: .threadTimeoutSeconds)     ?? 300.0
         respondInUserLanguage    = try c.decodeIfPresent(Bool.self, forKey: .respondInUserLanguage)    ?? true
+        allowMarkdown            = try c.decodeIfPresent(Bool.self, forKey: .allowMarkdown)            ?? false
         spontaneousReply         = try c.decodeIfPresent(Bool.self, forKey: .spontaneousReply)         ?? false
         spontaneousCheckInterval = try c.decodeIfPresent(Int.self, forKey: .spontaneousCheckInterval) ?? 5
         spontaneousCooldownSeconds = try c.decodeIfPresent(Double.self, forKey: .spontaneousCooldownSeconds) ?? 120.0
