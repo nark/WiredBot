@@ -12,8 +12,7 @@
   "identity": {
     "nick": "WiredBot",
     "status": "Powered by AI — say hi!",
-    "icon": null,
-    "idleTimeout": 0
+    "icon": null
   },
   "llm": {
     "provider": "ollama",

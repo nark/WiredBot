@@ -11,6 +11,10 @@ public struct TriggerMatch {
     public let nick: String
     public let chatID: UInt32
     public let isPrivate: Bool
+    /// What a trigger that asks the model passes on: what the first group of the pattern caught
+    /// (the question of `^!ask (.+)`, without the command), or the whole message when the
+    /// pattern has no group or the group caught nothing.
+    public let argument: String
 }
 
 /// Result returned when a board trigger fires (thread_added or thread_changed).
@@ -94,7 +98,7 @@ public final class TriggerEngine {
                 continue
             }
             let range = NSRange(input.startIndex..., in: input)
-            guard regex.firstMatch(in: input, range: range) != nil else { continue }
+            guard let found = regex.firstMatch(in: input, range: range) else { continue }
 
             // 4. Record cooldown
             if trigger.cooldownSeconds > 0 {
@@ -104,10 +108,31 @@ public final class TriggerEngine {
                 lock.unlock()
             }
 
+            var argument = input
+            if found.numberOfRanges > 1, let caught = Range(found.range(at: 1), in: input) {
+                let text = input[caught].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { argument = text }
+            }
             return TriggerMatch(trigger: trigger, input: input, nick: nick,
-                                chatID: chatID, isPrivate: isPrivate)
+                                chatID: chatID, isPrivate: isPrivate, argument: argument)
         }
         return nil
+    }
+
+    /// The triggers a board event fires: the first that says a fixed text and the first that asks
+    /// the model, in the order of the configuration. A board event can so be announced and
+    /// summarised (`board-reply-announce` and `board-reply-summary`); among triggers of the same
+    /// kind, the first match still wins.
+    public func matchBoardEvents(eventType: String, subject: String, text: String,
+                                 nick: String, board: String) -> [BoardTriggerMatch] {
+        var matches: [BoardTriggerMatch] = []
+        for askingModel in [false, true] {
+            if let match = matchBoardEvent(eventType: eventType, subject: subject, text: text,
+                                           nick: nick, board: board, askingModel: askingModel) {
+                matches.append(match)
+            }
+        }
+        return matches
     }
 
     /// Returns the first trigger whose `eventTypes` contains `eventType` (or `"all"`)
@@ -115,10 +140,11 @@ public final class TriggerEngine {
     ///
     /// - Parameters:
     ///   - eventType: `"thread_added"` or `"thread_changed"`
+    ///   - askingModel: only triggers that ask the model (true) or that do not (false); nil for any.
     ///
     /// Available template variables in `response`: {nick}, {subject}, {board}, {text}
     public func matchBoardEvent(eventType: String, subject: String, text: String,
-                                nick: String, board: String) -> BoardTriggerMatch? {
+                                nick: String, board: String, askingModel: Bool? = nil) -> BoardTriggerMatch? {
         let combined = text.isEmpty ? subject : "\(subject) \(text)"
         lock.lock()
         let currentTriggers = triggers
@@ -126,6 +152,7 @@ public final class TriggerEngine {
 
         for trigger in currentTriggers {
             guard trigger.isEnabled else { continue }
+            if let askingModel, trigger.useLLM != askingModel { continue }
             let types = trigger.eventTypes
             guard types.contains(eventType) || types.contains("all") else { continue }
 

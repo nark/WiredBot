@@ -89,13 +89,31 @@ public protocol LLMProvider {
 // MARK: - Factory
 
 public enum LLMProviderFactory {
+    /// The three providers, by the name the documentation gives them.
+    public static let canonicalNames = ["ollama", "openai", "anthropic"]
+
+    /// The provider a name written in a configuration stands for (`claude` is `anthropic`,
+    /// `groq` is `openai`…), or nil for a name the bot does not know. Capitals are ignored.
+    public static func canonicalName(of provider: String) -> String? {
+        switch provider.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "ollama":
+            return "ollama"
+        case "openai", "openai-compatible", "lmstudio", "groq", "mistral":
+            return "openai"
+        case "anthropic", "claude":
+            return "anthropic"
+        default:
+            return nil
+        }
+    }
+
     public static func create(from config: LLMConfig) -> LLMProvider? {
-        switch config.provider.lowercased() {
+        switch canonicalName(of: config.provider) {
         case "ollama":
             return OllamaProvider()
-        case "openai", "openai-compatible", "lmstudio", "groq", "mistral":
+        case "openai":
             return OpenAIProvider()
-        case "anthropic", "claude":
+        case "anthropic":
             return AnthropicProvider()
         default:
             return nil

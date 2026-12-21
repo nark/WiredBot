@@ -47,7 +47,7 @@ public final class ChatEventHandler {
             if match.trigger.useLLM {
                 let prefix = match.trigger.llmPromptPrefix ?? ""
                 BotLogger.debug("[\(chatID)] Trigger '\(match.trigger.pattern)' matched → LLM dispatch (prefix='\(prefix.prefix(30))')")
-                bot.dispatchLLM(input: prefix + text, nick: nick, userID: userID,
+                bot.dispatchLLM(input: prefix + match.argument, nick: nick, userID: userID,
                                 chatID: chatID, isPrivate: false)
             } else if let tpl = match.trigger.response {
                 BotLogger.debug("[\(chatID)] Trigger '\(match.trigger.pattern)' matched → static reply")
@@ -111,7 +111,7 @@ public final class ChatEventHandler {
         if let match = bot.triggerEngine.match(input: text, nick: nick, chatID: 0, isPrivate: true) {
             bot.count { $0.triggersFired += 1 }
             if match.trigger.useLLM {
-                bot.dispatchLLM(input: (match.trigger.llmPromptPrefix ?? "") + text, nick: nick, userID: userID,
+                bot.dispatchLLM(input: (match.trigger.llmPromptPrefix ?? "") + match.argument, nick: nick, userID: userID,
                                 chatID: 0, isPrivate: true)
             } else if let tpl = match.trigger.response {
                 bot.sendPrivate(bot.triggerEngine.format(tpl, with: ["nick": nick, "input": text]), to: userID)

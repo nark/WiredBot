@@ -105,8 +105,6 @@ public struct IdentityConfig: Codable, Equatable {
     public var status: String  = "Powered by AI"
     /// Base64-encoded icon data (same format Wired uses). nil = default icon.
     public var icon: String?
-    /// Seconds before the bot sets itself as idle (0 = never)
-    public var idleTimeout: Double = 0
     /// Custom identity preamble injected at the very start of every system prompt,
     /// before the user's `llm.systemPrompt`. Supports {nick}, {model}, {provider},
     /// {status}, {server} placeholders.
@@ -117,7 +115,9 @@ public struct IdentityConfig: Codable, Equatable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case nick, status, icon, idleTimeout, identityPreamble
+        // `idleTimeout`, which older files carry, never did anything: it is read past and no
+        // longer written.
+        case nick, status, icon, identityPreamble
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -125,7 +125,6 @@ public struct IdentityConfig: Codable, Equatable {
         try c.encode(nick, forKey: .nick)
         try c.encode(status, forKey: .status)
         try c.encode(icon, forKey: .icon)             // null when nil
-        try c.encode(idleTimeout, forKey: .idleTimeout)
         try c.encode(identityPreamble, forKey: .identityPreamble) // null when nil
     }
 
@@ -134,7 +133,6 @@ public struct IdentityConfig: Codable, Equatable {
         nick             = try c.decodeIfPresent(String.self, forKey: .nick)             ?? "WiredBot"
         status           = try c.decodeIfPresent(String.self, forKey: .status)           ?? "Powered by AI"
         icon             = try c.decodeIfPresent(String.self, forKey: .icon)
-        idleTimeout      = try c.decodeIfPresent(Double.self, forKey: .idleTimeout)      ?? 0
         identityPreamble = try c.decodeIfPresent(String.self, forKey: .identityPreamble)
     }
 }
@@ -387,9 +385,10 @@ public struct TriggerConfig: Codable, Equatable {
     public var isEnabled: Bool = true
     /// Static response template. Supports: {nick}, {input}, {chatID}
     public var response: String?
-    /// When true the input is forwarded to the LLM instead of using `response`
+    /// When true the model is asked and `response` is ignored. For chat and private messages the
+    /// model receives what the first group of `pattern` caught, or the whole message without one.
     public var useLLM: Bool       = false
-    /// Optional prefix prepended to the user's input before sending to LLM
+    /// Optional prefix prepended to what the model receives
     public var llmPromptPrefix: String?
     public var caseSensitive: Bool       = false
     /// Per-user cooldown in seconds (0 = no cooldown)

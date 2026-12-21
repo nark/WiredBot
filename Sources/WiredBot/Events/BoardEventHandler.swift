@@ -14,9 +14,9 @@ public final class BoardEventHandler {
 
         BotLogger.info("New thread '\(subject)' by \(nick) in \(board)")
 
-        guard let match = bot.triggerEngine.matchBoardEvent(
+        let matches = bot.triggerEngine.matchBoardEvents(
             eventType: "thread_added", subject: subject, text: "", nick: nick, board: board)
-        else {
+        guard !matches.isEmpty else {
             BotLogger.debug("[board] thread_added: no matching trigger for '\(subject)'")
             return
         }
@@ -24,7 +24,8 @@ public final class BoardEventHandler {
         // Store in board context so the bot can discuss the thread in follow-up chat
         bot.recordBoardActivity(nick: nick, subject: subject, text: "")
 
-        if match.trigger.useLLM {
+        // An announcement and a word from the model can both follow the same thread.
+        for match in matches where match.trigger.useLLM {
             let vars: [String: String] = ["nick": nick, "subject": subject, "board": board]
             let rawPrefix = match.trigger.llmPromptPrefix ?? ""
             let prefix    = rawPrefix.isEmpty ? "" : bot.triggerEngine.format(rawPrefix, with: vars)
@@ -33,7 +34,8 @@ public final class BoardEventHandler {
             BotLogger.debug("[board] Dispatching LLM for new thread '\(subject)' by \(nick)")
             bot.dispatchLLM(input: input, nick: nick, userID: 0,
                             chatID: chatID, isPrivate: false, prependNick: false)
-        } else {
+        }
+        for match in matches where !match.trigger.useLLM {
             fire(match: match, nick: nick, subject: subject, board: board, text: "", bot: bot)
         }
     }
@@ -47,9 +49,9 @@ public final class BoardEventHandler {
 
         BotLogger.info("New reply by \(nick) in '\(subject)' [\(board)]")
 
-        guard let match = bot.triggerEngine.matchBoardEvent(
+        let matches = bot.triggerEngine.matchBoardEvents(
             eventType: "thread_changed", subject: subject, text: text, nick: nick, board: board)
-        else {
+        guard !matches.isEmpty else {
             BotLogger.debug("[board] thread_changed: no matching trigger for '\(subject)'")
             return
         }
@@ -57,7 +59,8 @@ public final class BoardEventHandler {
         // Store in board context so the bot can discuss the reply in follow-up chat
         bot.recordBoardActivity(nick: nick, subject: subject, text: text)
 
-        if match.trigger.useLLM {
+        // The announcement goes out at once; the summary follows when the model has answered.
+        for match in matches where match.trigger.useLLM {
             let vars: [String: String] = ["nick": nick, "subject": subject, "board": board, "text": text]
             let rawPrefix = match.trigger.llmPromptPrefix ?? ""
             let prefix    = rawPrefix.isEmpty ? "" : bot.triggerEngine.format(rawPrefix, with: vars)
@@ -66,7 +69,8 @@ public final class BoardEventHandler {
             BotLogger.debug("[board] Dispatching LLM for reply by \(nick) in '\(subject)'")
             bot.dispatchLLM(input: input, nick: nick, userID: userID,
                             chatID: chatID, isPrivate: false, prependNick: false)
-        } else {
+        }
+        for match in matches where !match.trigger.useLLM {
             fire(match: match, nick: nick, subject: subject, board: board, text: text, bot: bot)
         }
     }

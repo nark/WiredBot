@@ -365,7 +365,7 @@ Array of triggers. Each trigger is a JSON object. When the key is absent, the bu
 | `isEnabled` | bool | no | Whether this trigger can fire. Default: `true`. |
 | `response` | string? | no | Fixed text, used when `useLLM` is false. Supports `{variable}` templates. |
 | `useLLM` | bool | no | Ask the model; `response` is then ignored. Default: `false`. |
-| `llmPromptPrefix` | string? | no | Text prepended to user input before sending to the LLM. |
+| `llmPromptPrefix` | string? | no | Text placed before what the model receives: for a chat or private message, what the first group of `pattern` caught, or the whole message when the pattern has no group. |
 | `caseSensitive` | bool | no | Is the regex case-sensitive? Default: `false`. |
 | `cooldownSeconds` | float | no | Delay between two firings of the same trigger. For commands, the cooldown is per person. For announcements it is per chat, per file or per thread, and board announcements share one. `0` = no cooldown. |
 
@@ -397,7 +397,7 @@ More: [Triggers](https://wired.read-write.fr/docs/bot/triggers/).
 
 Legacy behavior keys (`greetOnJoin`, `greetMessage`, `farewellOnLeave`, `farewellMessage`, `announceFileUploads`, `announceFileMessage`) are still read and migrated into triggers when an old config is loaded. Newly saved configs use triggers.
 
-**Priority order:** Triggers are tested in array order. The **first match** wins for each event type. If no chat trigger matches, the bot checks for a mention before calling the LLM. Two triggers on the same event with the pattern `.*`: only the first ever fires.
+**Priority order:** Triggers are tested in array order. The **first match** wins for each event type. If no chat trigger matches, the bot checks for a mention before calling the LLM. Two triggers on the same event with the pattern `.*`: only the first ever fires. Board events are the exception: the first trigger with a fixed text and the first that asks the model both fire, so that a thread or a reply can be announced and summarized.
 
 **Built-in triggers:**
 
@@ -425,7 +425,7 @@ Legacy behavior keys (`greetOnJoin`, `greetMessage`, `farewellOnLeave`, `farewel
 | `board-reply-summary` | Board reply | The model summarizes the post in one sentence | No |
 | `board-reaction` | Board reaction | {nick} reacted {emoji} to "{subject}" | No |
 
-`board-reply-summary` listens to the same event as `board-reply-announce`, which comes first: to get summaries, switch `board-reply-announce` off as well.
+`board-reply-summary` listens to the same event as `board-reply-announce`. Both can be on: the announcement is posted at once, the summary when the model has answered.
 
 Examples of your own:
 
@@ -641,7 +641,7 @@ For commands (chat and private triggers), the cooldown is **per person**: if `co
 
 ### LLM Dispatch with Prefix
 
-`llmPromptPrefix` is concatenated to the user's message **before** sending to the LLM, but the original message remains in the conversation context.
+`llmPromptPrefix` is placed before what the model receives. When the pattern has a group in parentheses, the model receives what the first group caught, so the command word is left out; without a group (or when the group caught nothing), it receives the whole message. Use `(?:…)` for parentheses that only group alternatives.
 
 ```json
 {
@@ -653,9 +653,9 @@ For commands (chat and private triggers), the cooldown is **per person**: if `co
 ```
 
 If the user sends `!summarize Lorem ipsum dolor sit amet...`, the LLM receives:
-`"Summarize this text in one sentence: !summarize Lorem ipsum dolor sit amet..."`
+`"Summarize this text in one sentence: Lorem ipsum dolor sit amet..."`
 
-The command word is part of what the model receives.
+With the pattern `^!summarize` alone, it would receive `"Summarize this text in one sentence: !summarize Lorem ipsum dolor sit amet..."`.
 
 ---
 

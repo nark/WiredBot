@@ -411,3 +411,106 @@ final class ConversationMemoryTests: XCTestCase {
     }
     #endif
 }
+
+final class TriggerTests: XCTestCase {
+    private func boardDefaults(summaryOn: Bool) -> [TriggerConfig] {
+        TriggerConfig.defaults.map { trigger in
+            var trigger = trigger
+            if trigger.name == "board-reply-summary" { trigger.isEnabled = summaryOn }
+            return trigger
+        }
+    }
+
+    /// `board-reply-summary` used never to fire while `board-reply-announce`, listed before it, was on.
+    func testABoardReplyIsAnnouncedAndSummarised() {
+        let engine = TriggerEngine(triggers: boardDefaults(summaryOn: true))
+        let matches = engine.matchBoardEvents(eventType: "thread_changed", subject: "Release notes",
+                                              text: "Beta 25 is out.", nick: "Ada", board: "General")
+        XCTAssertEqual(matches.map(\.trigger.name), ["board-reply-announce", "board-reply-summary"])
+        // A new thread has no summary trigger: one announcement, as before.
+        XCTAssertEqual(engine.matchBoardEvents(eventType: "thread_added", subject: "Release notes", text: "",
+                                               nick: "Ada", board: "General").map(\.trigger.name),
+                       ["board-thread-announce"])
+    }
+
+    func testTheSummaryAloneAndTheAnnouncementAlone() {
+        var triggers = boardDefaults(summaryOn: true)
+        triggers = triggers.map { trigger in
+            var trigger = trigger
+            if trigger.name == "board-reply-announce" { trigger.isEnabled = false }
+            return trigger
+        }
+        // No cooldown in the way: another engine each time.
+        XCTAssertEqual(TriggerEngine(triggers: triggers)
+            .matchBoardEvents(eventType: "thread_changed", subject: "s", text: "t", nick: "Ada", board: "b")
+            .map(\.trigger.name), ["board-reply-summary"])
+        XCTAssertEqual(TriggerEngine(triggers: boardDefaults(summaryOn: false))
+            .matchBoardEvents(eventType: "thread_changed", subject: "s", text: "t", nick: "Ada", board: "b")
+            .map(\.trigger.name), ["board-reply-announce"])
+    }
+
+    /// Among triggers of the same kind, the first match still wins.
+    func testTwoAnnouncementsOfABoardEventDoNotBothFire() {
+        let engine = TriggerEngine(triggers: [
+            TriggerConfig(name: "releases", pattern: "release", eventTypes: ["thread_changed"], response: "A release!"),
+            TriggerConfig(name: "any", pattern: ".*", eventTypes: ["thread_changed"], response: "A reply.")
+        ])
+        XCTAssertEqual(engine.matchBoardEvents(eventType: "thread_changed", subject: "Release notes", text: "",
+                                               nick: "Ada", board: "General").map(\.trigger.name), ["releases"])
+    }
+
+    /// The model is asked the question, not the command that introduced it.
+    func testTheModelReceivesWhatThePatternCaught() throws {
+        let engine = TriggerEngine(triggers: TriggerConfig.defaults + [
+            TriggerConfig(name: "weather", pattern: "^!weather", useLLM: true),
+            TriggerConfig(name: "greeting", pattern: "^(?:hello|hi) bot", useLLM: true)
+        ])
+        let ask = try XCTUnwrap(engine.match(input: "!ask  why is the sky blue? ", nick: "Ada", chatID: 1, isPrivate: false))
+        XCTAssertEqual(ask.trigger.name, "ask")
+        XCTAssertEqual(ask.argument, "why is the sky blue?")
+        XCTAssertEqual(ask.input, "!ask  why is the sky blue? ")
+        // Without a group, the whole message.
+        let weather = try XCTUnwrap(engine.match(input: "!weather Paris", nick: "Ada", chatID: 1, isPrivate: false))
+        XCTAssertEqual(weather.argument, "!weather Paris")
+        let greeting = try XCTUnwrap(engine.match(input: "hello bot, how are you?", nick: "Ada", chatID: 1, isPrivate: false))
+        XCTAssertEqual(greeting.argument, "hello bot, how are you?")
+    }
+
+    /// `useLLM` decides: with it the model is asked and `response` is left aside.
+    func testATriggerThatAsksTheModelIgnoresItsFixedText() throws {
+        let trigger = try JSONDecoder().decode(TriggerConfig.self, from: Data(
+            #"{"name": "both", "pattern": "^!both (.+)", "response": "fixed", "useLLM": true}"#.utf8))
+        XCTAssertTrue(trigger.useLLM)
+        let engine = TriggerEngine(triggers: [trigger])
+        XCTAssertEqual(engine.matchBoardEvents(eventType: "thread_changed", subject: "s", text: "t",
+                                               nick: "Ada", board: "b").count, 0)
+        XCTAssertEqual(engine.match(input: "!both this", nick: "Ada", chatID: 1, isPrivate: true)?.argument, "this")
+    }
+
+    /// `identity.idleTimeout` never did anything: a file that has it loads, and it is not written back.
+    func testTheDeadIdleTimeoutKeyIsReadPastAndDropped() throws {
+        let config = try JSONDecoder().decode(BotConfig.self, from: Data(
+            #"{"identity": {"nick": "Bip", "status": "here", "idleTimeout": 300}}"#.utf8))
+        XCTAssertEqual(config.identity.nick, "Bip")
+        XCTAssertEqual(config.identity.status, "here")
+        let written = String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
+        XCTAssertFalse(written.contains("idleTimeout"))
+        XCTAssertTrue(written.contains("\"nick\":\"Bip\""))
+    }
+
+    /// The names the daemon accepts for a provider, which the application shows under one of three.
+    func testProviderAliasesAreKnown() {
+        XCTAssertEqual(LLMProviderFactory.canonicalName(of: "Claude"), "anthropic")
+        XCTAssertEqual(LLMProviderFactory.canonicalName(of: "anthropic"), "anthropic")
+        for alias in ["openai", "openai-compatible", "lmstudio", "groq", "Mistral"] {
+            XCTAssertEqual(LLMProviderFactory.canonicalName(of: alias), "openai", alias)
+        }
+        XCTAssertEqual(LLMProviderFactory.canonicalName(of: "ollama"), "ollama")
+        XCTAssertNil(LLMProviderFactory.canonicalName(of: "eliza"))
+        var llm = LLMConfig()
+        llm.provider = "claude"
+        XCTAssertEqual(LLMProviderFactory.create(from: llm)?.name, AnthropicProvider().name)
+        llm.provider = "eliza"
+        XCTAssertNil(LLMProviderFactory.create(from: llm))
+    }
+}
