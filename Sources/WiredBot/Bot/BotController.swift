@@ -452,7 +452,7 @@ public final class BotController: NSObject {
 
         let maxLen   = config.behavior.maxResponseLength
         let truncated = text.count > maxLen
-        let body     = truncated ? String(text.prefix(maxLen - 1)) + "…" : text
+        let body     = Self.fit(text, limit: maxLen)
         if truncated {
             BotLogger.debug("[\(chatID)] Response truncated: \(text.count) → \(body.count) chars (maxResponseLength=\(maxLen))")
         }
@@ -464,6 +464,23 @@ public final class BotController: NSObject {
         lastResponseDate = Date()
         lastBotPostByChannel[chatID] = Date()
         BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
+    }
+
+    /// A reply that fits the limit: when it is too long it ends at the last whole sentence that
+    /// fits, or else at the last whole word followed by an ellipsis, never in the middle of a word.
+    static func fit(_ text: String, limit: Int) -> String {
+        guard limit > 0, text.count > limit else { return text }
+        let head = String(text.prefix(limit))
+        if let end = head.lastIndex(where: { ".!?".contains($0) }),
+           head.distance(from: head.startIndex, to: end) >= limit / 2 {
+            return String(head[...end])
+        }
+        let room = String(text.prefix(limit - 1))
+        if let space = room.lastIndex(where: { $0 == " " || $0 == "\n" }),
+           room.distance(from: room.startIndex, to: space) >= limit / 2 {
+            return room[..<space].trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+        }
+        return room + "…"
     }
 
     /// Send a private message to a user, with the same rate limiting and truncation as chat.
@@ -486,7 +503,7 @@ public final class BotController: NSObject {
             return
         }
         let maxLen = config.behavior.maxResponseLength
-        let body   = text.count > maxLen ? String(text.prefix(maxLen - 1)) + "…" : text
+        let body   = Self.fit(text, limit: maxLen)
 
         let msg = P7Message(withName: "wired.message.send_message", spec: spec)
         msg.addParameter(field: "wired.user.id", value: userID)
@@ -686,6 +703,12 @@ public final class BotController: NSObject {
         // Chat context uses "nick: message" format so the LLM knows who is speaking.
         // Explicitly forbid it from echoing that format back in responses.
         parts.append("IMPORTANT: Never start your responses with a nick prefix like \"Name:\" or \"Name: \". Reply directly without any name prefix.")
+        // The model cannot guess the limit of the chat: without it a long answer was cut mid-sentence.
+        if beh.maxResponseLength > 0 {
+            parts.append("IMPORTANT: Your reply is posted as one chat message of at most \(beh.maxResponseLength) characters; "
+                + "anything longer is cut off. Give a complete answer within that length, in plain text: "
+                + "no Markdown, no lists, no headings.")
+        }
         if beh.respondInUserLanguage {
             parts.append(
                 "IMPORTANT: Always reply in the exact same language the user writes in. " +

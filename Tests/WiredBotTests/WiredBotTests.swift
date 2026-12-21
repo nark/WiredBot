@@ -219,4 +219,18 @@ final class ConversationMemoryTests: XCTestCase {
 
         XCTAssertThrowsError(try AnthropicProvider.parse(Data(#"{"error":"x"}"#.utf8)))
     }
+
+    /// A reply over the limit was cut in the middle of a word.
+    func testALongReplyEndsOnAWholeSentenceOrWord() {
+        XCTAssertEqual(BotController.fit("Court.", limit: 40), "Court.")
+        let two = "Première phrase assez longue. Deuxième phrase qui dépasse la limite fixée."
+        XCTAssertEqual(BotController.fit(two, limit: 40), "Première phrase assez longue.")
+        let one = "Une seule phrase sans aucune ponctuation qui continue longtemps"
+        let cut = BotController.fit(one, limit: 40)
+        XCTAssertTrue(cut.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(cut.count, 40)
+        XCTAssertTrue(one.hasPrefix(String(cut.dropLast())))
+        XCTAssertFalse(cut.dropLast().hasSuffix(" "))
+        XCTAssertEqual(String(cut.dropLast()).split(separator: " ").last, "aucune")
+    }
 }
