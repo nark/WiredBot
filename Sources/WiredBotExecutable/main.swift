@@ -43,7 +43,19 @@ struct RunCommand: ParsableCommand {
     @Flag(name: .long, help: "Enable DEBUG logging (overrides config log level)")
     var verbose: Bool = false
 
-/// The server address as it may be written to a log: the password, if the address carries one, is left out.
+    @Option(name: .long,
+            help: "Folder for what the bot writes (known servers, conversations, status). Default: beside the configuration file")
+    var stateDir: String?
+
+    /// The path the bot's own files are named after: the configuration file itself, or a file of the same name
+    /// in the state folder when one is given (a packaged configuration lives in a folder the bot cannot write to).
+    static func stateBase(config: String, stateDir: String?) -> String {
+        guard let stateDir, !stateDir.isEmpty else { return config }
+        return URL(fileURLWithPath: stateDir)
+            .appendingPathComponent(URL(fileURLWithPath: config).lastPathComponent).path
+    }
+
+    /// The server address as it may be written to a log: the password, if the address carries one, is left out.
     static func withoutPassword(_ address: String) -> String {
         guard var parts = URLComponents(string: address) else {
             // Not a well-formed address: keep only what follows the credentials.
@@ -53,7 +65,7 @@ struct RunCommand: ParsableCommand {
         return parts.string ?? "wired://…"
     }
 
-        mutating func run() throws {
+    mutating func run() throws {
         let botConfig: BotConfig
         do {
             botConfig = try ConfigLoader.load(from: config)
@@ -86,15 +98,19 @@ struct RunCommand: ParsableCommand {
             throw ExitCode.failure
         }
 
-        // Server identities are remembered beside the configuration file.
-        let identityFile = URL(fileURLWithPath: config).deletingPathExtension().path + ".known-servers.json"
+        // Server identities and the bot's other files are kept beside the configuration file, or in --state-dir.
+        let stateBase = Self.stateBase(config: config, stateDir: stateDir)
+        if let stateDir, !stateDir.isEmpty {
+            try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
+        }
+        let identityFile = URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".known-servers.json"
         let bot = BotController(config: botConfig,
                                 identityStore: ServerIdentityStore(fileURL: URL(fileURLWithPath: identityFile)),
                                 conversationStoreURL: URL(fileURLWithPath:
-                                    URL(fileURLWithPath: config).deletingPathExtension().path + ".conversations.json"),
-                                statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: config)),
-                                controlDirectory: BotControl.directory(forConfigAt: URL(fileURLWithPath: config)),
-                                activityURL: BotActivityLog.fileURL(forConfigAt: URL(fileURLWithPath: config)))
+                                    URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".conversations.json"),
+                                statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)),
+                                controlDirectory: BotControl.directory(forConfigAt: URL(fileURLWithPath: stateBase)),
+                                activityURL: BotActivityLog.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)))
         let configPath = config
         let verboseEnabled = verbose
 

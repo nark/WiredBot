@@ -115,8 +115,8 @@
   ],
   "daemon": {
     "foreground": false,
-    "pidFile": "/tmp/wiredbot.pid",
-    "logFile": "/tmp/wiredbot.log",
+    "pidFile": "/run/wiredbot/wiredbot.pid",
+    "logFile": "/var/log/wiredbot/wiredbot.log",
     "logLevel": "INFO"
   }
 }

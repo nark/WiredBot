@@ -40,6 +40,7 @@ Wired Bot is part of the Wired 3 suite, with the server and library ([WiredSwift
 9. [Systemd](#systemd)
 10. [The Mac application](#the-mac-application)
 11. [Troubleshooting](#troubleshooting)
+12. [License](#license)
 
 ---
 
@@ -197,7 +198,7 @@ On macOS, Wired Bot.app can store the server password in Keychain and keep it ou
 
 #### Identity of the server
 
-The bot remembers the identity of the server (classical and, when the server has one, post-quantum) in `<config name>.known-servers.json` beside the configuration file, and refuses a server whose identity changes. After a legitimate change, remove the server's lines from that file.
+The bot remembers the identity of the server (classical and, when the server has one, post-quantum) in `<config name>.known-servers.json`, beside the configuration file or in the folder given with `--state-dir` (the packages use `/var/lib/wiredbot`), and refuses a server whose identity changes. After a legitimate change, remove the server's lines from that file.
 
 The key exchange is hybrid (P-521 and ML-KEM-768) whenever the server offers it; nothing to configure.
 
@@ -485,7 +486,7 @@ Examples of your own:
 ```json
 "daemon": {
   "foreground": false,
-  "pidFile": "/var/run/wiredbot/wiredbot.pid",
+  "pidFile": "/run/wiredbot/wiredbot.pid",
   "logFile": "/var/log/wiredbot/wiredbot.log",
   "logLevel": "INFO"
 }
@@ -737,8 +738,8 @@ To install by hand from a source build, a sample unit file is provided in `Examp
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin wiredbot
 
 # Create required directories
-sudo mkdir -p /etc/wiredbot /usr/share/wiredbot /var/log/wiredbot /var/run/wiredbot
-sudo chown wiredbot:wiredbot /var/log/wiredbot /var/run/wiredbot
+sudo mkdir -p /etc/wiredbot /usr/share/wiredbot
+# /var/lib/wiredbot, /var/log/wiredbot and /run/wiredbot are created by systemd from the unit
 
 # Copy files
 sudo cp .build/release/WiredBot /usr/local/bin/wiredbot
@@ -749,6 +750,7 @@ sudo cp Examples/wiredbot.service /etc/systemd/system/
 
 # Edit configuration
 sudo nano /etc/wiredbot/wiredbot.json
+sudo chown root:wiredbot /etc/wiredbot/wiredbot.json && sudo chmod 0640 /etc/wiredbot/wiredbot.json
 
 # Enable and start
 sudo systemctl daemon-reload
@@ -761,9 +763,16 @@ sudo systemctl status wiredbot
 sudo tail -f /var/log/wiredbot/wiredbot.log
 ```
 
-For systemd, use `Type=forking` with daemon mode enabled, or `Type=simple` with `foreground: true` in the config (and remove `PIDFile` from the unit).
+The unit runs the bot in the foreground (`Type=simple`, `--foreground`) and gives it three folders of its own:
 
-With `Type=forking`, `daemon.pidFile` must be the path that `PIDFile` names in the unit, and the bot's log goes to `daemon.logFile` only: `journalctl -u wiredbot` then shows systemd's own lines. The unit hides `/tmp` from the service (`PrivateTmp`), so set both paths outside `/tmp`. With `Type=simple`, `foreground: true` and no `logFile`, the log goes to the journal.
+| Folder | Holds |
+|---|---|
+| `/etc/wiredbot` | The configuration. The service only reads it: keep `wiredbot.json` owned by root, group `wiredbot`, mode 0640. |
+| `/var/lib/wiredbot` | What the bot writes (`--state-dir`): known servers, conversations when memory is on, status. |
+| `/var/log/wiredbot` | The log, when `daemon.logFile` points there. With `logFile` set to `null`, the log goes to the journal (`journalctl -u wiredbot`). |
+| `/run/wiredbot` | The PID file, when `daemon.pidFile` points there. systemd does not need it. |
+
+The unit hides `/tmp` and makes the rest of the system read-only for the service, so `pidFile` and `logFile` must stay inside these folders, as in the example configuration.
 
 ---
 
@@ -811,3 +820,9 @@ wiredbot run --foreground --verbose
 ```
 
 A refused server identity, the Keychain and the Mac application are covered in [Troubleshooting](https://wired.read-write.fr/docs/bot/troubleshooting/).
+
+---
+
+## License
+
+WiredBot is distributed under the BSD license, like the rest of the Wired 3 suite. See [LICENSE](LICENSE).

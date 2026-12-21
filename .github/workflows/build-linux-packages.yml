@@ -319,7 +319,7 @@ jobs:
               echo "Version:        ${{ inputs.rpm_version }}+${{ inputs.build_number }}"
               echo "Release:        ${{ inputs.rpm_release }}"
               echo "Summary:        WiredBot chatbot daemon for Wired 3"
-              echo "License:        Proprietary"
+              echo "License:        BSD-2-Clause"
               echo "BuildArch:      ${RPM_ARCH}"
               echo "Source0:        rootfs.tar.gz"
               echo "Source1:        post.sh"

@@ -1,31 +1,40 @@
-# systemd service unit for WiredBot
-# Install: cp wiredbot.service /etc/systemd/system/
+# systemd service unit for WiredBot, as the Debian and RPM packages install it.
+# By hand: cp wiredbot.service /etc/systemd/system/
 #          systemctl daemon-reload
 #          systemctl enable --now wiredbot
+#
+# Configuration : /etc/wiredbot/wiredbot.json (read only for the service)
+# State         : /var/lib/wiredbot (known servers, conversations, status)
+# Log           : /var/log/wiredbot/wiredbot.log, when daemon.logFile says so; the journal otherwise
+# PID file      : /run/wiredbot/wiredbot.pid, when daemon.pidFile says so
 
 [Unit]
-Description=WiredBot — AI chatbot for Wired 3
+Description=WiredBot, a chatbot for Wired 3 servers
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=forking
-PIDFile=/var/run/wiredbot.pid
-ExecStart=/usr/local/bin/wiredbot run \
+Type=simple
+ExecStart=/usr/local/bin/wiredbot run --foreground \
     --config /etc/wiredbot/wiredbot.json \
-    --spec   /usr/share/wiredbot/wired.xml
+    --spec /usr/share/wiredbot/wired.xml \
+    --state-dir /var/lib/wiredbot
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10s
 User=wiredbot
 Group=wiredbot
 
+# Folders systemd creates and hands to the service user
+RuntimeDirectory=wiredbot
+StateDirectory=wiredbot
+LogsDirectory=wiredbot
+
 # Hardening
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/run /var/log/wiredbot
 
 [Install]
 WantedBy=multi-user.target
