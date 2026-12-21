@@ -32,6 +32,7 @@
     "respondToPrivateMessages": true,
     "rateLimitSeconds": 2,
     "maxResponseLength": 500,
+    "maxResponseParts": 3,
     "ignoreOwnMessages": true,
     "ignoredNicks": [],
     "mentionKeywords": ["!bot", "@bot"]

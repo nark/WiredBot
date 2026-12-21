@@ -75,10 +75,11 @@ public final class ChatEventHandler {
         )
 
         if willRespond {
-            bot.loadImages(of: attachments) { images in
-                bot.dispatchLLM(input: BotController.describe(text: typed, attachments: attachments, visible: Set(images.keys)),
+            bot.loadAttachments(of: attachments) { images, documents in
+                bot.dispatchLLM(input: BotController.describe(text: typed, attachments: attachments,
+                                                              visible: Set(images.keys), read: Set(documents.keys)),
                                 nick: nick, userID: userID, chatID: chatID, isPrivate: false,
-                                images: Array(images.values))
+                                images: Array(images.values), documents: Array(documents.values))
             }
         }
     }
@@ -119,9 +120,11 @@ public final class ChatEventHandler {
         }
 
         if bot.config.behavior.respondToPrivateMessages {
-            bot.loadImages(of: attachments) { images in
-                bot.dispatchLLM(input: BotController.describe(text: typed, attachments: attachments, visible: Set(images.keys)),
-                                nick: nick, userID: userID, chatID: 0, isPrivate: true, images: Array(images.values))
+            bot.loadAttachments(of: attachments) { images, documents in
+                bot.dispatchLLM(input: BotController.describe(text: typed, attachments: attachments,
+                                                              visible: Set(images.keys), read: Set(documents.keys)),
+                                nick: nick, userID: userID, chatID: 0, isPrivate: true,
+                                images: Array(images.values), documents: Array(documents.values))
             }
         }
     }

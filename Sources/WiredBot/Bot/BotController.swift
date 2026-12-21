@@ -5,6 +5,9 @@
 
 import Foundation
 import WiredSwift
+#if canImport(PDFKit)
+import PDFKit
+#endif
 
 // MARK: - Errors
 
@@ -140,6 +143,47 @@ public final class BotController: NSObject {
         }
 
         public var isImage: Bool { mediaType.lowercased().hasPrefix("image/") }
+        public var isPDF: Bool { mediaType.lowercased() == "application/pdf" || name.lowercased().hasSuffix(".pdf") }
+        /// A file whose text can be read as it is.
+        public var isPlainText: Bool {
+            let type = mediaType.lowercased()
+            if type.hasPrefix("text/") || ["application/json", "application/xml", "application/x-sh"].contains(type) { return true }
+            let known = ["txt", "md", "markdown", "log", "csv", "json", "xml", "yml", "yaml", "ini", "conf", "swift", "py", "js", "ts",
+                         "c", "h", "cpp", "m", "java", "rb", "go", "rs", "sh", "html", "css", "sql", "plist"]
+            return known.contains((name as NSString).pathExtension.lowercased())
+        }
+        /// A file the model can be given the text of.
+        public var isDocument: Bool {
+            #if canImport(PDFKit)
+            return !isImage && (isPDF || isPlainText)
+            #else
+            return !isImage && !isPDF && isPlainText
+            #endif
+        }
+    }
+
+    /// The text of a file, given to the model with one message only.
+    public struct DocumentText: Equatable {
+        public let name: String
+        public let text: String
+    }
+    static let maxDocumentsPerMessage = 2
+    static let maxDocumentBytes: UInt64 = 8 * 1_024 * 1_024
+    static let maxDocumentCharacters = 12_000
+
+    /// The readable text of a file's bytes, shortened when long; nil when there is none.
+    static func text(of data: Data, attachment: Attachment) -> String? {
+        var text: String?
+        if attachment.isPDF {
+            #if canImport(PDFKit)
+            text = PDFDocument(data: data)?.string
+            #endif
+        } else {
+            text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        }
+        guard let whole = text?.trimmingCharacters(in: .whitespacesAndNewlines), !whole.isEmpty else { return nil }
+        guard whole.count > maxDocumentCharacters else { return whole }
+        return String(whole.prefix(maxDocumentCharacters)) + "\n[… the file goes on: only its first \(maxDocumentCharacters) characters are shown]"
     }
 
     public static func attachments(in message: P7Message) -> [Attachment] {
@@ -149,13 +193,16 @@ public final class BotController: NSObject {
 
     /// What the model reads for a message: its text, then one line per attached file. Without
     /// this a message that is only a picture reached the model empty.
-    static func describe(text: String, attachments: [Attachment], visible: Set<String>) -> String {
+    static func describe(text: String, attachments: [Attachment], visible: Set<String>, read: Set<String> = []) -> String {
         guard !attachments.isEmpty else { return text }
         let lines = attachments.map { attachment -> String in
             if attachment.isImage {
                 return visible.contains(attachment.id)
                     ? "[image attached: \(attachment.name)]"
                     : "[image attached: \(attachment.name) — you cannot see it, only its name]"
+            }
+            if read.contains(attachment.id) {
+                return "[file attached: \(attachment.name) — its text was given to you with this message only]"
             }
             return "[file attached: \(attachment.name) (\(attachment.mediaType)) — you cannot open it]"
         }
@@ -199,6 +246,97 @@ public final class BotController: NSObject {
             }
         }
         group.notify(queue: .main) { completion(loaded) }
+    }
+
+    private struct DocumentDownload {
+        var data = Data()
+        let finish: (Data?) -> Void
+    }
+    private var documentDownloads: [String: DocumentDownload] = [:]
+
+    /// The text of the files of `attachments` the model can read: when `llm.documents` is on,
+    /// PDF and text files of a reasonable size (at most two a message). Calls back on the main queue.
+    public func loadDocuments(of attachments: [Attachment], completion: @escaping ([String: DocumentText]) -> Void) {
+        let wanted = config.llm.documents
+            ? Array(attachments.filter { $0.isDocument && $0.size <= Self.maxDocumentBytes }.prefix(Self.maxDocumentsPerMessage))
+            : []
+        guard !wanted.isEmpty, let connection, connection.isConnected() else {
+            completion([:])
+            return
+        }
+        var loaded: [String: DocumentText] = [:]
+        let group = DispatchGroup()
+        for attachment in wanted {
+            group.enter()
+            var answered = false
+            let key = attachment.id.lowercased()
+            let finish: (Data?) -> Void = { data in
+                // Called on the main queue, by the last piece or by the timeout, whichever is first.
+                guard !answered else { return }
+                answered = true
+                if let data, let text = Self.text(of: data, attachment: attachment) {
+                    loaded[attachment.id] = DocumentText(name: attachment.name, text: text)
+                } else {
+                    BotLogger.debug("[attachment] \(attachment.name): no text could be read")
+                }
+                group.leave()
+            }
+            previewLock.lock()
+            documentDownloads[key] = DocumentDownload(finish: finish)
+            previewLock.unlock()
+            requestDocumentData(of: attachment.id, offset: 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                guard let self else { return }
+                self.previewLock.lock()
+                let pending = self.documentDownloads.removeValue(forKey: key)
+                self.previewLock.unlock()
+                pending?.finish(nil)
+            }
+        }
+        group.notify(queue: .main) { completion(loaded) }
+    }
+
+    private func requestDocumentData(of attachmentID: String, offset: UInt64) {
+        guard let connection, let spec else { return }
+        let request = P7Message(withName: "wired.attachment.get_data", spec: spec)
+        request.addParameter(field: "wired.attachment.id", value: attachmentID)
+        request.addParameter(field: "wired.attachment.offset", value: offset)
+        _ = connection.send(message: request)
+    }
+
+    /// One piece of a file asked for by `loadDocuments`; the next one is asked for until the last.
+    public func receiveDocumentData(of attachmentID: String, offset: UInt64, data: Data?, complete: Bool) {
+        let key = attachmentID.lowercased()
+        previewLock.lock()
+        guard var download = documentDownloads[key] else { previewLock.unlock(); return }
+        // A piece that is missing, out of order, or beyond the size accepted ends the reading.
+        guard let data, !data.isEmpty || complete, offset == UInt64(download.data.count),
+              UInt64(download.data.count + data.count) <= Self.maxDocumentBytes else {
+            documentDownloads[key] = nil
+            previewLock.unlock()
+            DispatchQueue.main.async { download.finish(nil) }
+            return
+        }
+        download.data.append(data)
+        if complete {
+            documentDownloads[key] = nil
+            previewLock.unlock()
+            let whole = download.data
+            DispatchQueue.main.async { download.finish(whole) }
+        } else {
+            documentDownloads[key] = download
+            previewLock.unlock()
+            requestDocumentData(of: attachmentID, offset: UInt64(download.data.count))
+        }
+    }
+
+    /// The images and the file texts of `attachments` the model may be given.
+    public func loadAttachments(of attachments: [Attachment],
+                                completion: @escaping ([String: LLMImage], [String: DocumentText]) -> Void) {
+        loadImages(of: attachments) { [weak self] images in
+            guard let self else { return }
+            self.loadDocuments(of: attachments) { documents in completion(images, documents) }
+        }
     }
 
     /// The server's answer to a preview request (or nil when none came in time).
@@ -755,23 +893,24 @@ public final class BotController: NSObject {
             return
         }
 
-        let maxLen   = config.behavior.maxResponseLength
-        let truncated = text.count > maxLen
-        let body     = Self.fit(text, limit: maxLen)
-        if truncated {
-            BotLogger.debug("[\(chatID)] Response truncated: \(text.count) → \(body.count) chars (maxResponseLength=\(maxLen))")
+        let maxLen = config.behavior.maxResponseLength
+        let parts  = Self.split(text, limit: maxLen, maxParts: config.behavior.maxResponseParts)
+        if parts.count > 1 || text.count > maxLen {
+            BotLogger.debug("[\(chatID)] Response of \(text.count) chars posted as \(parts.count) message(s) of at most \(maxLen)")
         }
 
-        let msg = P7Message(withName: "wired.chat.send_say", spec: spec)
-        msg.addParameter(field: "wired.chat.id", value: chatID)
-        msg.addParameter(field: "wired.chat.say", value: body)
-        _ = connection.send(message: msg)
+        for body in parts {
+            let msg = P7Message(withName: "wired.chat.send_say", spec: spec)
+            msg.addParameter(field: "wired.chat.id", value: chatID)
+            msg.addParameter(field: "wired.chat.say", value: body)
+            _ = connection.send(message: msg)
+            rememberOwn(body, chatID: chatID)
+            record(BotActivity(.botSay, chat: chatID, nick: config.identity.nick, text: body))
+            BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
+        }
         lastResponseDate = Date()
         lastBotPostByChannel[chatID] = Date()
-        rememberOwn(body, chatID: chatID)
         count { $0.repliesSent += 1 }
-        record(BotActivity(.botSay, chat: chatID, nick: config.identity.nick, text: body))
-        BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
     }
 
     /// What the model is told about formatting. The chat shows bold, italic, strikethrough,
@@ -786,6 +925,38 @@ public final class BotController: NSObject {
 
     /// A reply that fits the limit: when it is too long it ends at the last whole sentence that
     /// fits, or else at the last whole word followed by an ellipsis, never in the middle of a word.
+    /// `text` as the messages to post: one when it fits, else up to `maxParts`, cut between
+    /// paragraphs, lines or sentences when possible. A code block cut in two is closed and
+    /// opened again. What is left after the last part is shortened as before.
+    static func split(_ text: String, limit: Int, maxParts: Int) -> [String] {
+        guard limit > 0, text.count > limit else { return [text] }
+        var parts: [String] = []
+        var rest = text
+        // Room is kept for the fences added around a code block cut in two.
+        let room = max(20, limit - 8)
+        while parts.count < max(1, maxParts) - 1, rest.count > limit {
+            let head = String(rest.prefix(room))
+            var cut = head.endIndex
+            for separator in ["\n\n", "\n", ". ", "! ", "? ", " "] {
+                if let range = head.range(of: separator, options: .backwards),
+                   head.distance(from: head.startIndex, to: range.upperBound) >= room / 2 {
+                    cut = range.upperBound
+                    break
+                }
+            }
+            var part = String(head[..<cut])
+            var next = String(rest[cut...])
+            if part.components(separatedBy: "```").count % 2 == 0 {
+                part = part.trimmingCharacters(in: .newlines) + "\n```"
+                next = "```\n" + next
+            }
+            parts.append(part.trimmingCharacters(in: .whitespacesAndNewlines))
+            rest = next.trimmingCharacters(in: .newlines)
+        }
+        if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(fit(rest, limit: limit)) }
+        return parts
+    }
+
     static func fit(_ text: String, limit: Int) -> String {
         guard limit > 0, text.count > limit else { return text }
         let cut = cutToFit(text, limit: limit)
@@ -826,13 +997,15 @@ public final class BotController: NSObject {
             BotLogger.warning("[private-\(userID)] not connected — message dropped")
             return
         }
-        let maxLen = config.behavior.maxResponseLength
-        let body   = Self.fit(text, limit: maxLen)
+        let parts = Self.split(text, limit: config.behavior.maxResponseLength, maxParts: config.behavior.maxResponseParts)
+        let body  = parts.first ?? ""
 
-        let msg = P7Message(withName: "wired.message.send_message", spec: spec)
-        msg.addParameter(field: "wired.user.id", value: userID)
-        msg.addParameter(field: "wired.message.message", value: body)
-        _ = connection.send(message: msg)
+        for part in parts {
+            let msg = P7Message(withName: "wired.message.send_message", spec: spec)
+            msg.addParameter(field: "wired.user.id", value: userID)
+            msg.addParameter(field: "wired.message.message", value: part)
+            _ = connection.send(message: msg)
+        }
         lastResponseDate = Date()
         count { $0.repliesSent += 1 }
         record(BotActivity(.privateOut, nick: nick(ofUser: userID) ?? "User\(userID)"))
@@ -885,7 +1058,7 @@ public final class BotController: NSObject {
     ///   - Private DM:     `"private-<userID>"`
     public func dispatchLLM(input: String, nick: String, userID: UInt32,
                             chatID: UInt32, isPrivate: Bool, prependNick: Bool = true,
-                            images: [LLMImage] = []) {
+                            images: [LLMImage] = [], documents: [DocumentText] = []) {
         guard let llm = llmProvider else {
             BotLogger.warning("No LLM provider configured; ignoring message")
             return
@@ -950,6 +1123,7 @@ public final class BotController: NSObject {
                     channelAwareness: awareness,
                     userInput: userTurn,
                     userImages: images,
+                    userDocuments: documents,
                     // A conversation kept on disk lives as long as the retention says.
                     maxAgeSeconds: self.contextManager.isPersistent && ctxKey.contains(ConversationContextManager.accountMarker)
                         ? self.config.memory.retentionDays * 86_400
@@ -1043,8 +1217,13 @@ public final class BotController: NSObject {
         parts.append("IMPORTANT: Never start your responses with a nick prefix like \"Name:\" or \"Name: \". Reply directly without any name prefix.")
         // The model cannot guess the limit of the chat: without it a long answer was cut mid-sentence.
         if beh.maxResponseLength > 0 {
-            parts.append("IMPORTANT: Your reply is posted as one chat message of at most \(beh.maxResponseLength) characters; "
-                + "anything longer is cut off. Give a complete answer within that length.")
+            let count = max(1, beh.maxResponseParts)
+            parts.append(count > 1
+                ? "IMPORTANT: Your reply is posted as chat messages of at most \(beh.maxResponseLength) characters each, "
+                    + "\(count) at most (\(beh.maxResponseLength * count) characters in all); anything longer is cut off. "
+                    + "Keep to one short message when that is enough, and give a complete answer within the limit."
+                : "IMPORTANT: Your reply is posted as one chat message of at most \(beh.maxResponseLength) characters; "
+                    + "anything longer is cut off. Give a complete answer within that length.")
         }
         parts.append(Self.formattingRule(allowMarkdown: beh.allowMarkdown))
         if beh.respondInUserLanguage {

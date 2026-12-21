@@ -71,6 +71,14 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
                 bot.receivePreview(of: id, data: message.data(forField: "wired.attachment.data"))
             }
 
+        case "wired.attachment.data":
+            if let id = message.uuid(forField: "wired.attachment.id") {
+                bot.receiveDocumentData(of: id,
+                                        offset: message.uint64(forField: "wired.attachment.offset") ?? 0,
+                                        data: message.data(forField: "wired.attachment.data"),
+                                        complete: message.bool(forField: "wired.attachment.complete") ?? true)
+            }
+
         case "wired.message.broadcast":
             let body = message.string(forField: "wired.message.broadcast") ?? ""
             let nick = message.string(forField: "wired.user.nick") ?? "someone"

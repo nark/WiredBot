@@ -168,12 +168,15 @@ public struct LLMConfig: Codable, Equatable {
     /// The model can look at images: those sent in chat or in private are shown to it.
     /// Off by default, since a model that cannot refuses the whole request.
     public var vision: Bool = false
+    /// The model is given the text of PDF and text files sent in chat or in private.
+    /// Off by default: the text leaves for the model's provider.
+    public var documents: Bool = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case provider, endpoint, apiKey, model, systemPrompt, temperature, maxTokens
-        case contextMessages, timeoutSeconds, contextMaxAgeSeconds, enableSummarization, vision
+        case contextMessages, timeoutSeconds, contextMaxAgeSeconds, enableSummarization, vision, documents
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -190,6 +193,7 @@ public struct LLMConfig: Codable, Equatable {
         try c.encode(contextMaxAgeSeconds, forKey: .contextMaxAgeSeconds)
         try c.encode(enableSummarization, forKey: .enableSummarization)
         try c.encode(vision, forKey: .vision)
+        try c.encode(documents, forKey: .documents)
     }
 
     public init(from decoder: Decoder) throws {
@@ -206,6 +210,7 @@ public struct LLMConfig: Codable, Equatable {
         contextMaxAgeSeconds = try c.decodeIfPresent(Double.self, forKey: .contextMaxAgeSeconds) ?? 7200.0
         enableSummarization  = try c.decodeIfPresent(Bool.self, forKey: .enableSummarization)  ?? false
         vision               = try c.decodeIfPresent(Bool.self, forKey: .vision)               ?? false
+        documents            = try c.decodeIfPresent(Bool.self, forKey: .documents)            ?? false
     }
 }
 
@@ -236,8 +241,10 @@ public struct BehaviorConfig: Codable, Equatable {
 
     /// Minimum seconds between bot responses (rate limiting)
     public var rateLimitSeconds: Double = 2.0
-    /// Truncate responses longer than this (in characters)
+    /// The longest chat message the bot posts (in characters)
     public var maxResponseLength: Int    = 500
+    /// A longer reply is posted as up to this many messages; beyond that it is cut.
+    public var maxResponseParts: Int     = 3
     /// Ignore messages sent by the bot itself
     public var ignoreOwnMessages: Bool   = true
     /// Nicks that will never receive a bot response
@@ -275,7 +282,7 @@ public struct BehaviorConfig: Codable, Equatable {
         case respondToConversation, respondAfterBotPost
         case greetOnJoin, greetMessage, farewellOnLeave, farewellMessage
         case announceFileUploads, announceFileMessage
-        case rateLimitSeconds, maxResponseLength, ignoreOwnMessages
+        case rateLimitSeconds, maxResponseLength, maxResponseParts, ignoreOwnMessages
         case ignoredNicks, mentionKeywords, threadTimeoutSeconds
         case respondInUserLanguage, allowMarkdown, spontaneousReply, spontaneousCheckInterval
         case spontaneousCooldownSeconds
@@ -290,6 +297,7 @@ public struct BehaviorConfig: Codable, Equatable {
         try c.encode(respondAfterBotPost, forKey: .respondAfterBotPost)
         try c.encode(rateLimitSeconds, forKey: .rateLimitSeconds)
         try c.encode(maxResponseLength, forKey: .maxResponseLength)
+        try c.encode(maxResponseParts, forKey: .maxResponseParts)
         try c.encode(ignoreOwnMessages, forKey: .ignoreOwnMessages)
         try c.encode(ignoredNicks, forKey: .ignoredNicks)
         try c.encode(mentionKeywords, forKey: .mentionKeywords)
@@ -316,6 +324,7 @@ public struct BehaviorConfig: Codable, Equatable {
         announceFileMessage      = try c.decodeIfPresent(String.self, forKey: .announceFileMessage)      ?? "{nick} uploaded: {filename}"
         rateLimitSeconds         = try c.decodeIfPresent(Double.self, forKey: .rateLimitSeconds)         ?? 2.0
         maxResponseLength        = try c.decodeIfPresent(Int.self, forKey: .maxResponseLength)        ?? 500
+        maxResponseParts         = try c.decodeIfPresent(Int.self, forKey: .maxResponseParts)         ?? 3
         ignoreOwnMessages        = try c.decodeIfPresent(Bool.self, forKey: .ignoreOwnMessages)        ?? true
         ignoredNicks             = try c.decodeIfPresent([String].self, forKey: .ignoredNicks)             ?? []
         mentionKeywords          = try c.decodeIfPresent([String].self, forKey: .mentionKeywords)          ?? []

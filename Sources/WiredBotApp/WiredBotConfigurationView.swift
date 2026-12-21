@@ -100,6 +100,9 @@ struct LLMPane: View {
                 NumericField("Timeout", value: $model.config.llm.timeoutSeconds, suffix: "seconds")
                 NumericField("Context max age", value: $model.config.llm.contextMaxAgeSeconds, suffix: "seconds, 0 = no expiry")
                 Toggle("Summarize old context", isOn: $model.config.llm.enableSummarization)
+                Toggle("The model can read attached files", isOn: $model.config.llm.documents)
+                Text("The text of PDF and text files sent in chat or in private is given to the model (two a message at most, the first 12,000 characters of each). It leaves for the model's provider, and is not kept afterwards.")
+                    .font(.caption)
                 Toggle("The model can see images", isOn: $model.config.llm.vision)
                 Text("Images sent in chat or in private are shown to the model (two a message at most, those the server gives a preview of). Leave it off for a model that cannot see: it would refuse the whole request.")
                     .font(.caption)
@@ -138,7 +141,8 @@ struct BehaviorPane: View {
 
             SettingsSection("Limits and filters") {
                 NumericField("Rate limit", value: $model.config.behavior.rateLimitSeconds, suffix: "seconds")
-                IntField("Max response length", value: $model.config.behavior.maxResponseLength)
+                IntField("Max message length", value: $model.config.behavior.maxResponseLength)
+                IntField("Max messages per reply", value: $model.config.behavior.maxResponseParts)
                 NumericField("Thread timeout", value: $model.config.behavior.threadTimeoutSeconds, suffix: "seconds")
                 StringArrayField(title: "Mention keywords", values: $model.config.behavior.mentionKeywords)
                 StringArrayField(title: "Ignored nicks", values: $model.config.behavior.ignoredNicks)

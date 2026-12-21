@@ -231,6 +231,8 @@ base64 -w 0 my-icon.png
 | `timeoutSeconds` | float | `30.0` | HTTP request timeout for LLM calls. |
 | `contextMaxAgeSeconds` | float | `7200.0` | Messages older than this (seconds) are excluded from context. `0` = keep all. Default: 2 hours. |
 | `enableSummarization` | bool | `false` | When the context window fills up, summarise the oldest half via LLM instead of silently dropping it. Costs one extra LLM call but gives the bot long-term memory. |
+| `vision` | bool | `false` | The model is shown the images sent in chat or in private (two a message at most). Leave it off for a model that cannot see. |
+| `documents` | bool | `false` | The model is given the text of PDF and text files sent in chat or in private (two a message at most, the first 12,000 characters of each; PDF on macOS only). The text leaves for the model's provider and is not kept afterwards. |
 
 ```json
 "llm": {
@@ -260,7 +262,8 @@ Controls when and how the bot reacts to events.
 | `respondToConversation` | bool | `false` | Once a user has started a conversation (by mention or trigger), keep replying to their subsequent messages **without requiring a new mention**, as long as the silence gap is below `threadTimeoutSeconds`. |
 | `respondInUserLanguage` | bool | `true` | Detect the language of each user message and always reply in the same language. The instruction is injected into the system prompt so the LLM handles detection natively. |
 | `rateLimitSeconds` | float | `2.0` | Minimum delay (seconds) between two bot responses. Prevents spam. |
-| `maxResponseLength` | int | `500` | Maximum response length (characters). Longer responses are truncated with `…`. |
+| `maxResponseLength` | int | `500` | Longest chat message the bot posts (characters). |
+| `maxResponseParts` | int | `3` | A longer reply is posted as up to this many messages, cut between paragraphs or sentences; beyond that it is shortened with `…`. |
 | `ignoreOwnMessages` | bool | `true` | Ignore messages sent by the bot itself (prevents loops). |
 | `ignoredNicks` | [string] | `[]` | List of nicknames that will always be ignored. |
 | `mentionKeywords` | [string] | `[]` | Additional keywords that count as a bot mention (in addition to the nick). |
@@ -278,6 +281,7 @@ Controls when and how the bot reacts to events.
   "respondInUserLanguage": true,
   "rateLimitSeconds": 3.0,
   "maxResponseLength": 400,
+  "maxResponseParts": 3,
   "ignoreOwnMessages": true,
   "ignoredNicks": ["Spambot", "OldBot"],
   "mentionKeywords": ["!bot", "@bot", "hey bot"],
