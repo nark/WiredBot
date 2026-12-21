@@ -215,6 +215,7 @@ final class ConversationMemoryTests: XCTestCase {
         let result = try AnthropicProvider.parse(Data(cutShort.utf8))
         XCTAssertNil(result.text)
         XCTAssertEqual(result.stopReason, "max_tokens")
+        XCTAssertTrue(result.thought)
 
         XCTAssertThrowsError(try AnthropicProvider.parse(Data(#"{"error":"x"}"#.utf8)))
     }

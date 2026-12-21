@@ -38,22 +38,24 @@ public class AnthropicProvider: LLMProvider {
 
         var body: [String: Any] = [
             "model": config.model,
-            "max_tokens": config.maxTokens,
+            "max_tokens": config.maxTokens + (thinksFirst ? Self.thinkingAllowance : 0),
             "messages": turns
         ]
         if let system = systemContent { body["system"] = system }
 
         let first = try await send(body, with: req)
-        if let text = first.text { return text }
 
         // Recent models think before they answer, and the thinking counts against max_tokens: a
-        // small limit can be used up before any text is written. One more try with room for it.
-        if first.stopReason == "max_tokens" {
+        // small limit is used up before the text is written, or cuts it short. Once that is seen,
+        // this request is sent again, and the following ones are sent, with room for the thinking.
+        if first.stopReason == "max_tokens", first.thought, !thinksFirst {
+            thinksFirst = true
             body["max_tokens"] = config.maxTokens + Self.thinkingAllowance
             let second = try await send(body, with: req)
             if let text = second.text { return text }
             throw LLMError.invalidResponse("The model used all its tokens without answering (max_tokens)")
         }
+        if let text = first.text { return text }
         if first.stopReason == "refusal" {
             throw LLMError.invalidResponse("The model declined to answer")
         }
@@ -61,10 +63,12 @@ public class AnthropicProvider: LLMProvider {
     }
 
     private static let thinkingAllowance = 4096
+    /// Set once the model has been seen to spend its tokens on thinking.
+    private var thinksFirst = false
 
     /// Sends one request; the text is every text block of the answer, in order. A thinking block
     /// may come first, so the first block is not always the answer.
-    private func send(_ body: [String: Any], with request: URLRequest) async throws -> (text: String?, stopReason: String?) {
+    private func send(_ body: [String: Any], with request: URLRequest) async throws -> (text: String?, stopReason: String?, thought: Bool) {
         var req = request
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -80,7 +84,7 @@ public class AnthropicProvider: LLMProvider {
         return try Self.parse(data)
     }
 
-    static func parse(_ data: Data) throws -> (text: String?, stopReason: String?) {
+    static func parse(_ data: Data) throws -> (text: String?, stopReason: String?, thought: Bool) {
         guard
             let json    = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let content = json["content"] as? [[String: Any]]
@@ -92,6 +96,7 @@ public class AnthropicProvider: LLMProvider {
             .compactMap { $0["text"] as? String }
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (text.isEmpty ? nil : text, json["stop_reason"] as? String)
+        let thought = content.contains { ($0["type"] as? String)?.contains("thinking") == true }
+        return (text.isEmpty ? nil : text, json["stop_reason"] as? String, thought)
     }
 }
