@@ -205,4 +205,17 @@ final class ConversationMemoryTests: XCTestCase {
         BotStatus(pid: gone.processIdentifier, state: .connected, server: "example.test:4871", nick: "Bip", since: Date()).write(to: url)
         XCTAssertNil(BotStatus.read(from: url))
     }
+
+    /// A model that thinks first puts a thinking block before its text: the bot answered nothing.
+    func testAnthropicAnswerIsReadPastAThinkingBlock() throws {
+        let thinking = #"{"content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"text","text":" Bonjour. "}],"stop_reason":"end_turn"}"#
+        XCTAssertEqual(try AnthropicProvider.parse(Data(thinking.utf8)).text, "Bonjour.")
+
+        let cutShort = #"{"content":[{"type":"thinking","thinking":"","signature":"x"}],"stop_reason":"max_tokens"}"#
+        let result = try AnthropicProvider.parse(Data(cutShort.utf8))
+        XCTAssertNil(result.text)
+        XCTAssertEqual(result.stopReason, "max_tokens")
+
+        XCTAssertThrowsError(try AnthropicProvider.parse(Data(#"{"error":"x"}"#.utf8)))
+    }
 }
