@@ -38,7 +38,7 @@ enum ProviderStatus: Equatable {
 
     var title: String {
         switch self {
-        case .unknown: return "Unknown"
+        case .unknown: return "Not checked"
         case .checking: return "Checking..."
         case .available(let detail): return detail
         case .unavailable(let detail): return detail
@@ -142,7 +142,50 @@ final class WiredBotAppViewModel: ObservableObject {
     }
 
     var providerTitle: String {
-        config.llm.provider.capitalized
+        Self.providerName(config.llm.provider)
+    }
+
+    static func providerName(_ provider: String) -> String {
+        switch provider.lowercased() {
+        case "ollama": return "Ollama"
+        case "openai": return "OpenAI-compatible"
+        case "anthropic": return "Anthropic"
+        default: return provider
+        }
+    }
+
+    /// Endpoint, model and key typed for each provider, so that switching back and forth loses nothing.
+    private var llmDrafts: [String: (endpoint: String, model: String, apiKey: String?)] = [:]
+
+    /// The endpoint and model of one provider mean nothing to another: leaving them in place showed
+    /// the Ollama address and its "model found" under OpenAI or Anthropic.
+    func llmProviderChanged(from old: String, to new: String) {
+        guard old != new else { return }
+        llmDrafts[old] = (config.llm.endpoint, config.llm.model, config.llm.apiKey)
+        if let draft = llmDrafts[new] {
+            config.llm.endpoint = draft.endpoint
+            config.llm.model = draft.model
+            config.llm.apiKey = draft.apiKey
+        } else {
+            switch new {
+            case "ollama":
+                config.llm.endpoint = "http://localhost:11434"
+                config.llm.model = "llama3"
+            case "anthropic":
+                config.llm.endpoint = "https://api.anthropic.com"
+                config.llm.model = "claude-haiku-5-5"
+            default:
+                config.llm.endpoint = "https://api.openai.com"
+                config.llm.model = ""
+            }
+            config.llm.apiKey = nil
+        }
+        providerStatus = .unknown
+    }
+
+    /// A check says nothing about settings edited since.
+    func llmSettingsEdited() {
+        if providerStatus != .unknown && providerStatus != .checking { providerStatus = .unknown }
     }
 
     var serverKeychainService: String {

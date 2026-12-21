@@ -335,24 +335,49 @@ private struct LLMPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
     private let providers = ["ollama", "openai", "anthropic"]
 
+    private var provider: String { model.config.llm.provider.lowercased() }
+
+    private var modelPrompt: String {
+        switch provider {
+        case "ollama": return "Model (as listed by ollama list)"
+        case "anthropic": return "Model (for example claude-haiku-5-5)"
+        default: return "Model (as named by the service)"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Header(title: "LLM", subtitle: "\(model.providerTitle) · \(model.providerStatus.title)")
             SettingsSection("Provider") {
-                Picker("Provider", selection: $model.config.llm.provider) {
-                    ForEach(providers, id: \.self) { Text($0.capitalized).tag($0) }
+                // Only a choice made here swaps the fields: a configuration loaded from disk keeps its own.
+                Picker("Provider", selection: Binding(
+                    get: { model.config.llm.provider },
+                    set: { new in
+                        let old = model.config.llm.provider
+                        model.config.llm.provider = new
+                        model.llmProviderChanged(from: old, to: new)
+                    }
+                )) {
+                    ForEach(providers, id: \.self) { Text(WiredBotAppViewModel.providerName($0)).tag($0) }
                 }
                 .pickerStyle(.segmented)
 
-                TextField("Endpoint", text: $model.config.llm.endpoint)
+                // Anthropic has one fixed address; the two others are reached where you say.
+                if provider != "anthropic" {
+                    TextField(provider == "ollama" ? "Endpoint (http://localhost:11434)" : "Endpoint (base URL, without /v1)",
+                              text: $model.config.llm.endpoint)
+                        .textFieldStyle(.roundedBorder)
+                }
+                TextField(modelPrompt, text: $model.config.llm.model)
                     .textFieldStyle(.roundedBorder)
-                TextField("Model", text: $model.config.llm.model)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("API key", text: Binding(
+                SecureField(provider == "ollama" ? "API key (optional)" : "API key", text: Binding(
                     get: { model.config.llm.apiKey ?? "" },
                     set: { model.config.llm.apiKey = $0.isEmpty ? nil : $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
+                .onChange(of: model.config.llm.endpoint) { _ in model.llmSettingsEdited() }
+                .onChange(of: model.config.llm.model) { _ in model.llmSettingsEdited() }
+                .onChange(of: model.config.llm.apiKey) { _ in model.llmSettingsEdited() }
 
                 HStack {
                     Button("Check Provider") {
