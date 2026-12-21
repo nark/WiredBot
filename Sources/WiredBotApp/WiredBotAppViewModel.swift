@@ -595,14 +595,37 @@ final class WiredBotAppViewModel: ObservableObject {
             case "openai":
                 try await checkOpenAICompatible(llm)
             case "anthropic":
-                providerStatus = llm.apiKey?.isEmpty == false
-                    ? .available("API key configured")
-                    : .unavailable("Missing API key")
+                try await checkAnthropic(llm)
             default:
                 providerStatus = .unavailable("Unsupported provider")
             }
         } catch {
             providerStatus = .unavailable(error.localizedDescription)
+        }
+    }
+
+    /// Asks Anthropic about the configured model: it proves the key and the model name, and costs
+    /// nothing (no message is sent to the model).
+    private func checkAnthropic(_ llm: LLMConfig) async throws {
+        guard let key = llm.apiKey, !key.isEmpty else {
+            providerStatus = .unavailable("Missing API key")
+            return
+        }
+        let model = llm.model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? llm.model
+        guard !model.isEmpty, let url = URL(string: "https://api.anthropic.com/v1/models/\(model)") else {
+            providerStatus = .unavailable("Missing model name")
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+        let (_, response) = try await BotHTTP.session.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200..<300: providerStatus = .available("Connected, model found")
+        case 401, 403: providerStatus = .unavailable("API key refused")
+        case 404: providerStatus = .unavailable("Model not found: \(llm.model)")
+        case let status: providerStatus = .unavailable("HTTP \(status)")
         }
     }
 
@@ -613,7 +636,7 @@ final class WiredBotAppViewModel: ObservableObject {
             return
         }
 
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5))
+        let (data, response) = try await BotHTTP.session.data(for: URLRequest(url: url, timeoutInterval: 5))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             providerStatus = .unavailable("Ollama did not answer")
             return
@@ -641,7 +664,7 @@ final class WiredBotAppViewModel: ObservableObject {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (_, response) = try await BotHTTP.session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(status) {
             providerStatus = .available("Connected")

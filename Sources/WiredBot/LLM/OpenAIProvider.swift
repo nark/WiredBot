@@ -41,7 +41,7 @@ public class OpenAIProvider: LLMProvider {
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await BotHTTP.session.data(for: req)
 
         guard let http = response as? HTTPURLResponse else {
             throw LLMError.invalidResponse("Not an HTTP response")

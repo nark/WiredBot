@@ -2,6 +2,9 @@
 // Protocol definition and factory for LLM backends.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // MARK: - Message model
 
@@ -99,3 +102,19 @@ public enum LLMProviderFactory {
         }
     }
 }
+
+/// The session of every request the bot sends to a model.
+///
+/// Ephemeral: nothing is written to disk. The shared session kept a cache of the answers and
+/// its cookies under the user's Library, which a bot has no reason to leave behind.
+public enum BotHTTP {
+    public static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
+}
+
