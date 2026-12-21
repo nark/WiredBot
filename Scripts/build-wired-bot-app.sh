@@ -84,6 +84,15 @@ echo "==> Creating universal binaries (arm64 + x86_64)"
 lipo -create "${APP_SLICES[@]}" -output "$APP_BINARY"
 lipo -create "${BOT_SLICES[@]}" -output "$BOT_BINARY"
 chmod 755 "$APP_BINARY" "$BOT_BINARY"
+
+# SwiftPM stamps the application with the SDK version of its deployment target (13.0), and macOS then draws it in the
+# old window style. Record the SDK it was really built with, so that it gets the current system appearance.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+MIN_VERSION="$(vtool -show-build "$APP_BINARY" | awk '/minos/ {print $2; exit}')"
+vtool -set-build-version macos "$MIN_VERSION" "$SDK_VERSION" -replace -output "$APP_BINARY.stamped" "$APP_BINARY"
+mv "$APP_BINARY.stamped" "$APP_BINARY"
+chmod 755 "$APP_BINARY"
+vtool -show-build "$APP_BINARY" | grep -E "minos|sdk"
 lipo -info "$APP_BINARY"
 lipo -info "$BOT_BINARY"
 
