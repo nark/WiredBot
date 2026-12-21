@@ -37,6 +37,8 @@ struct WiredBotApplication: App {
                 .environmentObject(model)
                 .frame(minWidth: 900, idealWidth: 980, minHeight: 620, idealHeight: 700)
                 .task {
+                    // Drawing the panes to pictures: nothing is polled, no provider is asked.
+                    guard Snapshots.folder == nil else { return }
                     appDelegate.model = model
                     model.startPolling()
                     await model.refreshAll()

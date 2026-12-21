@@ -23,7 +23,7 @@ struct LivePane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Header(title: "Live", subtitle: "What the bot sees and says, as it happens. What you type here is sent under its name.")
+            Header(subtitle: "What the bot sees and says, as it happens. What you type here is sent under its name.")
             if !model.isBotAlive {
                 Placeholder(symbolName: "moon.zzz", title: "The bot is not running",
                             message: "Start it to follow its chats and speak in its place.")
@@ -37,7 +37,6 @@ struct LivePane: View {
                     userList
                         .frame(width: 190)
                 }
-                composer
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -101,9 +100,13 @@ struct LivePane: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
             .staysAtBottom()
+            // The composer floats over the end of the feed, which scrolls under it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                composer
+                    .padding(10)
+            }
+            .contentSurface()
     }
 
     // MARK: Users
@@ -162,8 +165,7 @@ struct LivePane: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .contentSurface()
     }
 
     // MARK: Composer
@@ -191,7 +193,7 @@ struct LivePane: View {
                     .font(.callout)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                    .background(Color.accentColor.opacity(0.16), in: Capsule())
                 } else {
                     Picker("", selection: $asAction) {
                         Text("Say").tag(false)
@@ -220,7 +222,11 @@ struct LivePane: View {
             Text("Sent as written, under the bot's name: people cannot tell it from the bot. Private messages are never shown here, yours included.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .botGlass(in: RoundedRectangle(cornerRadius: Metrics.barRadius, style: .continuous))
     }
 
     private var placeholder: String {
@@ -309,7 +315,7 @@ private struct OperatorTag: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+            .background(Color.accentColor.opacity(0.18), in: Capsule())
             .help("Typed here by you, sent under the bot's name")
     }
 }

@@ -10,11 +10,14 @@ struct OverviewPane: View {
     private var counters: BotStatus.Counters? { model.liveStatus?.counters }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        Section {
             hero
+        }
 
-            if let counters {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+        if let counters {
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12, alignment: .topLeading)],
+                          alignment: .leading, spacing: 14) {
                     if let started = model.liveStatus?.started {
                         StatTile(title: "Running for", symbolName: "clock") {
                             Text(started, style: .relative)
@@ -34,81 +37,74 @@ struct OverviewPane: View {
                         }
                     }
                 }
+                .padding(.vertical, 4)
             }
+        }
 
-            if let error = counters?.lastError {
-                SettingsSection("Last problem", symbolName: "exclamationmark.triangle") {
+        if let error = counters?.lastError {
+            SettingsSection("Last problem", symbolName: "exclamationmark.triangle") {
+                LabeledContent {
+                    Button("Open Logs") { open(.logs) }
+                } label: {
                     Text(error)
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     if let date = counters?.lastErrorDate {
                         Text(date, format: .dateTime.hour().minute().second())
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
-                    Button("Open Logs") { open(.logs) }
                 }
             }
+        }
 
-            if model.isConnected {
-                SettingsSection("Chats", symbolName: "bubble.left.and.bubble.right") {
-                    if model.chats.isEmpty {
-                        Hint("The server has not listed its chats yet.")
-                    }
-                    ForEach(model.chats) { chat in
-                        ChatRow(chat: chat)
-                        if chat.id != model.chats.last?.id { Divider() }
-                    }
-                    HStack {
-                        Button("Open Live View") { open(.live) }
-                        Spacer()
-                        Button {
-                            model.send(BotCommand(.reconnect))
-                        } label: {
-                            Label("Reconnect", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .help("Drop the connection and connect again")
-                    }
-                    .padding(.top, 2)
+        if model.isConnected {
+            SettingsSection("Chats", symbolName: "bubble.left.and.bubble.right") {
+                if model.chats.isEmpty {
+                    Hint("The server has not listed its chats yet.")
                 }
-            }
-
-            SettingsSection("Model", symbolName: "brain.head.profile") {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.config.llm.model.isEmpty ? "No model chosen" : model.config.llm.model)
-                            .font(.body.weight(.medium))
-                        Text(model.providerTitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Label(model.providerStatus.title,
-                          systemImage: model.providerStatus.isAvailable ? "checkmark.circle.fill" : "circle.dashed")
-                        .foregroundStyle(model.providerStatus.color)
-                        .font(.callout)
-                    Button("Check") { Task { await model.checkProvider() } }
-                    Button("Settings") { open(.llm) }
+                ForEach(model.chats) { chat in
+                    ChatRow(chat: chat)
                 }
-            }
-
-            SettingsSection("Triggers", symbolName: "bolt") {
-                let enabled = model.config.triggers.filter(\.isEnabled)
                 HStack {
-                    Text("\(enabled.count) of \(model.config.triggers.count) switched on")
+                    Button("Open Live View") { open(.live) }
                     Spacer()
-                    Button("Edit Triggers") { open(.triggers) }
+                    Button {
+                        model.send(BotCommand(.reconnect))
+                    } label: {
+                        Label("Reconnect", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .help("Drop the connection and connect again")
                 }
-                if !enabled.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(enabled, id: \.name) { trigger in
-                            Text(trigger.name)
-                                .font(.caption)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                        }
+            }
+        }
+
+        SettingsSection("Model", symbolName: "brain.head.profile") {
+            LabeledContent {
+                Label(model.providerStatus.title,
+                      systemImage: model.providerStatus.isAvailable ? "checkmark.circle.fill" : "circle.dashed")
+                    .foregroundStyle(model.providerStatus.color)
+                    .font(.callout)
+                Button("Check") { Task { await model.checkProvider() } }
+                Button("Settings") { open(.llm) }
+            } label: {
+                Text(model.config.llm.model.isEmpty ? "No model chosen" : model.config.llm.model)
+                Text(model.providerTitle)
+            }
+        }
+
+        SettingsSection("Triggers", symbolName: "bolt") {
+            let enabled = model.config.triggers.filter(\.isEnabled)
+            LabeledContent("\(enabled.count) of \(model.config.triggers.count) switched on") {
+                Button("Edit Triggers") { open(.triggers) }
+            }
+            if !enabled.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(enabled, id: \.name) { trigger in
+                        Text(trigger.name)
+                            .font(.caption)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.quaternary, in: Capsule())
                     }
                 }
             }
@@ -116,11 +112,11 @@ struct OverviewPane: View {
     }
 
     private var hero: some View {
-        HStack(alignment: .center, spacing: 16) {
-            BotAvatar(image: model.identityIconImage, size: 64)
+        HStack(alignment: .center, spacing: 14) {
+            BotAvatar(image: model.identityIconImage, size: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.config.identity.nick.isEmpty ? "Wired Bot" : model.config.identity.nick)
-                    .font(.title.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                 HStack(spacing: 6) {
                     StatusDot(color: model.overallColor, pulses: model.liveStatus?.state == .connecting)
                     Text(heroLine)
@@ -140,46 +136,38 @@ struct OverviewPane: View {
                 }
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 8) {
-                if model.installState == .uninstalled && !model.isBotAlive {
-                    Button {
-                        Task { await model.installBot() }
-                    } label: {
-                        Label("Install the Bot", systemImage: "arrow.down.circle.fill")
-                            .frame(minWidth: 120)
-                    }
-                    .controlSize(.large)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isBusy)
-                } else if !model.isRunningOutsideApp {
-                    Button {
-                        Task {
-                            if model.installState == .running {
-                                await model.stopBotFromUI()
-                            } else {
-                                await model.startBot()
-                            }
-                        }
-                    } label: {
-                        Label(model.installState == .running ? "Stop" : "Start",
-                              systemImage: model.installState == .running ? "stop.fill" : "play.fill")
-                            .frame(minWidth: 90)
-                    }
-                    .controlSize(.large)
-                    .buttonStyle(.borderedProminent)
-                    .tint(model.installState == .running ? .red : .accentColor)
-                    .disabled(model.isBusy)
+            if model.isBusy { ProgressView().controlSize(.small) }
+            if model.installState == .uninstalled && !model.isBotAlive {
+                Button {
+                    Task { await model.installBot() }
+                } label: {
+                    Label("Install the Bot", systemImage: "arrow.down.circle.fill")
+                        .frame(minWidth: 120)
                 }
-                if model.isBusy { ProgressView().controlSize(.small) }
+                .controlSize(.large)
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isBusy)
+            } else if !model.isRunningOutsideApp {
+                Button {
+                    Task {
+                        if model.installState == .running {
+                            await model.stopBotFromUI()
+                        } else {
+                            await model.startBot()
+                        }
+                    }
+                } label: {
+                    Label(model.installState == .running ? "Stop" : "Start",
+                          systemImage: model.installState == .running ? "stop.fill" : "play.fill")
+                        .frame(minWidth: 90)
+                }
+                .controlSize(.large)
+                .buttonStyle(.borderedProminent)
+                .tint(model.installState == .running ? .red : .accentColor)
+                .disabled(model.isBusy)
             }
         }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [model.overallColor.opacity(0.16), Color(nsColor: .controlBackgroundColor)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .padding(.vertical, 6)
     }
 
     private var heroLine: String {
@@ -211,7 +199,6 @@ struct ChatRow: View {
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(chat.name)
-                    .font(.body.weight(.medium))
                 Text(chat.joined
                      ? "\(chat.users.count) present" + ((chat.topic ?? "").isEmpty ? "" : " · \(chat.topic ?? "")")
                      : "The bot is not in this chat")
@@ -232,7 +219,6 @@ struct ChatRow: View {
             }
             .frame(minWidth: 60)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -261,8 +247,5 @@ struct StatTile<Value: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 }

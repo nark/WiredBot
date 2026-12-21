@@ -15,28 +15,28 @@ struct WiredBotConfigurationView: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(spacing: 0) {
-                SidebarIdentity()
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
-                List(selection: $selectedPane) {
-                    ForEach(BotSettingsPane.Group.allCases) { group in
-                        Section(group.title) {
-                            ForEach(group.panes) { pane in
-                                Label(pane.title, systemImage: pane.symbolName)
-                                    .badge(badge(for: pane))
-                                    .tag(pane)
-                            }
+            // A plain sidebar list: the system gives it its material (glass on macOS 26).
+            List(selection: $selectedPane) {
+                ForEach(BotSettingsPane.Group.allCases) { group in
+                    Section(group.title) {
+                        ForEach(group.panes) { pane in
+                            Label(pane.title, systemImage: pane.symbolName)
+                                .badge(badge(for: pane))
+                                .tag(pane)
                         }
                     }
                 }
-                .listStyle(.sidebar)
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SidebarIdentity()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
         } detail: {
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            PaneContainer(pane: pane, open: { selectedPane = $0 })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if model.hasUnsavedChanges { unsavedBar }
                 }
@@ -44,34 +44,7 @@ struct WiredBotConfigurationView: View {
         }
         .navigationTitle(pane.title)
         .navigationSubtitle(model.config.identity.nick)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    Task { await model.restartBot() }
-                } label: {
-                    Label("Restart", systemImage: "arrow.clockwise")
-                }
-                .disabled(model.installState != .running)
-                .help("Restart the bot")
-
-                Button {
-                    Task {
-                        if model.installState == .running {
-                            await model.stopBotFromUI()
-                        } else {
-                            await model.startBot()
-                        }
-                    }
-                } label: {
-                    Label(model.installState == .running ? "Stop" : "Start",
-                          systemImage: model.installState == .running ? "stop.fill" : "play.fill")
-                }
-                .disabled(model.isRunningOutsideApp || model.isBusy)
-                .help(model.isRunningOutsideApp
-                      ? "This bot was started outside the application (process \(model.liveStatus?.pid ?? 0)): stop it where it was started."
-                      : (model.installState == .running ? "Stop the bot" : "Start the bot"))
-            }
-        }
+        .toolbar { toolbar }
         .alert("Wired Bot", isPresented: $model.showError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -90,39 +63,51 @@ struct WiredBotConfigurationView: View {
         .background(WindowCloseGuard(model: model))
     }
 
-    @ViewBuilder
-    private var detail: some View {
-        if pane.fillsWindow {
-            // Sized by the window, never the other way round: left to itself, a pane that is not
-            // in a scroll view makes the window as tall as it would like to be, and the window
-            // content then slides under the toolbar.
-            GeometryReader { proxy in
-                paneView
-                    .padding(20)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+    /// The main actions, as plain toolbar buttons: the system draws them (on glass on macOS 26).
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                model.saveConfigFromUI()
+            } label: {
+                Label("Save", systemImage: "square.and.arrow.down")
             }
-        } else {
-            ScrollView {
-                paneView
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(24)
-            }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(!model.hasUnsavedChanges)
+            .help(model.hasUnsavedChanges
+                  ? (model.isBotAlive ? "Save the changes and apply them to the running bot" : "Save the changes")
+                  : "Nothing to save")
         }
-    }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        #endif
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                Task { await model.restartBot() }
+            } label: {
+                Label("Restart", systemImage: "arrow.clockwise")
+            }
+            .disabled(model.installState != .running)
+            .help("Restart the bot")
 
-    @ViewBuilder
-    private var paneView: some View {
-        switch pane {
-        case .overview: OverviewPane(open: { selectedPane = $0 })
-        case .live: LivePane()
-        case .server: ServerPane()
-        case .identity: IdentityPane()
-        case .llm: LLMPane()
-        case .behavior: BehaviorPane()
-        case .memory: MemoryPane()
-        case .triggers: TriggersPane()
-        case .daemon: ServicePane()
-        case .logs: LogsPane()
+            Button {
+                Task {
+                    if model.installState == .running {
+                        await model.stopBotFromUI()
+                    } else {
+                        await model.startBot()
+                    }
+                }
+            } label: {
+                Label(model.installState == .running ? "Stop" : "Start",
+                      systemImage: model.installState == .running ? "stop.fill" : "play.fill")
+            }
+            .disabled(model.isRunningOutsideApp || model.isBusy)
+            .help(model.isRunningOutsideApp
+                  ? "This bot was started outside the application (process \(model.liveStatus?.pid ?? 0)): stop it where it was started."
+                  : (model.installState == .running ? "Stop the bot" : "Start the bot"))
         }
     }
 
@@ -138,10 +123,12 @@ struct WiredBotConfigurationView: View {
         }
     }
 
-    /// Changes are kept while moving between panes; this bar is where they are saved or dropped.
+    /// Changes are kept while moving between panes; this bar, floating over the pane, is where
+    /// they are saved or dropped.
     private var unsavedBar: some View {
         HStack(spacing: 12) {
             Image(systemName: "pencil.circle.fill")
+                .font(.title3)
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Unsaved changes")
@@ -153,14 +140,58 @@ struct WiredBotConfigurationView: View {
             Spacer()
             Button("Revert") { showRevertConfirmation = true }
             Button("Save") { model.saveConfigFromUI() }
-                .keyboardShortcut("s", modifiers: .command)
                 .buttonStyle(.borderedProminent)
         }
-        .padding(.horizontal, 18)
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
         .padding(.vertical, 10)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .botGlass(in: RoundedRectangle(cornerRadius: Metrics.barRadius, style: .continuous))
+        .frame(maxWidth: 720)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
+        .padding(.top, 6)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// A pane as the window shows it. The settings panes are grouped forms, which scroll by
+/// themselves; the others use the whole window.
+struct PaneContainer: View {
+    let pane: BotSettingsPane
+    let open: (BotSettingsPane) -> Void
+
+    var body: some View {
+        if pane.fillsWindow {
+            // Sized by the window, never the other way round: left to itself, a pane that is not
+            // in a scroll view makes the window as tall as it would like to be, and the window
+            // content then slides under the toolbar.
+            GeometryReader { proxy in
+                paneView
+                    .padding(Metrics.panePadding)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+        } else {
+            Form {
+                paneView
+            }
+            .formStyle(.grouped)
+        }
+    }
+
+    @ViewBuilder
+    private var paneView: some View {
+        switch pane {
+        case .overview: OverviewPane(open: open)
+        case .live: LivePane()
+        case .server: ServerPane()
+        case .identity: IdentityPane()
+        case .llm: LLMPane()
+        case .behavior: BehaviorPane()
+        case .memory: MemoryPane()
+        case .triggers: TriggersPane()
+        case .daemon: ServicePane()
+        case .logs: LogsPane()
+        }
     }
 }
 
@@ -170,7 +201,7 @@ private struct SidebarIdentity: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            BotAvatar(image: model.identityIconImage, size: 36)
+            BotAvatar(image: model.identityIconImage, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.config.identity.nick.isEmpty ? "Wired Bot" : model.config.identity.nick)
                     .font(.headline)
@@ -185,8 +216,6 @@ private struct SidebarIdentity: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary.opacity(0.5)))
     }
 }
 
@@ -246,8 +275,8 @@ enum BotSettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Panes that manage their own scrolling and use the whole window.
-    var fillsWindow: Bool { self == .live || self == .logs }
+    /// Panes that manage their own scrolling and use the whole window; the others are forms.
+    var fillsWindow: Bool { self == .live || self == .logs || self == .triggers }
 }
 
 // MARK: - State in a few words
@@ -325,56 +354,113 @@ struct BotAvatar: View {
     }
 }
 
-struct Header: View {
-    let title: String
-    let subtitle: String
+// MARK: - Surfaces
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.title2.weight(.semibold))
-            if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+enum Metrics {
+    /// Corner radius of the content surfaces (feed, lists), close to the system's grouped forms.
+    static let surfaceRadius: CGFloat = 12
+    /// Corner radius of what floats over the content.
+    static let barRadius: CGFloat = 18
+    static let panePadding: CGFloat = 20
+}
+
+extension View {
+    /// Liquid Glass where the system has it, a material elsewhere. For what floats over the
+    /// content (the unsaved-changes bar, the composer), never for the content itself.
+    @ViewBuilder
+    func botGlass<S: InsettableShape>(in shape: S) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.botMaterial(in: shape)
         }
-        .padding(.bottom, 2)
+        #else
+        self.botMaterial(in: shape)
+        #endif
+    }
+
+    private func botMaterial<S: InsettableShape>(in shape: S) -> some View {
+        self
+            .background(.regularMaterial, in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+    }
+
+    /// The quiet fill of a block of content outside a form: the same family as the system's
+    /// grouped sections, light or dark, with no colour of its own.
+    func contentSurface() -> some View {
+        self
+            .background(.quaternary.opacity(0.45),
+                        in: RoundedRectangle(cornerRadius: Metrics.surfaceRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.surfaceRadius, style: .continuous))
     }
 }
 
-/// A titled card. Every group of settings and every block of the overview is one.
+/// What a pane is for, in a sentence, above its content. The title is in the toolbar.
+struct Header: View {
+    let subtitle: String
+
+    init(title: String = "", subtitle: String) {
+        self.subtitle = subtitle
+    }
+
+    var body: some View {
+        Text(subtitle)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A titled group of settings: a section of the system's grouped form. The first section of a
+/// pane carries, above its title, the sentence that says what the pane is for.
 struct SettingsSection<Content: View>: View {
     let title: String
     var symbolName: String?
+    var intro: String?
+    var footer: String?
     @ViewBuilder let content: Content
 
-    init(_ title: String, symbolName: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, symbolName: String? = nil, intro: String? = nil, footer: String? = nil,
+         @ViewBuilder content: () -> Content) {
         self.title = title
         self.symbolName = symbolName
+        self.intro = intro
+        self.footer = footer
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                if let symbolName {
-                    Image(systemName: symbolName)
+        Section {
+            content
+        } header: {
+            VStack(alignment: .leading, spacing: 14) {
+                if let intro {
+                    Text(intro)
+                        .font(.callout)
+                        .fontWeight(.regular)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(title)
-                    .font(.headline)
+                if let symbolName {
+                    Label(title, systemImage: symbolName)
+                } else {
+                    Text(title)
+                }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                content
+        } footer: {
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 }
 
@@ -390,6 +476,28 @@ struct Hint: View {
     }
 }
 
+/// A switch with a line of explanation under its title.
+struct ExplainedToggle: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    init(_ title: String, detail: String, isOn: Binding<Bool>) {
+        self.title = title
+        self.detail = detail
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Hint(detail)
+            }
+        }
+    }
+}
+
 struct TokenHelp: View {
     let tokens: [String]
 
@@ -401,7 +509,7 @@ struct TokenHelp: View {
                         .font(.system(.caption, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                        .background(.quaternary, in: Capsule())
                         .textSelection(.enabled)
                 }
             }
@@ -425,31 +533,20 @@ struct ServerPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Header(title: "Server", subtitle: "Where the bot connects, and with which account.")
-            SettingsSection("Connection", symbolName: "network") {
-                FieldRow("Address") {
-                    TextField("wired://login@host:4871", text: $model.config.server.url)
-                        .textFieldStyle(.roundedBorder)
-                }
-                FieldRow("Password") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SecureField("Password of the bot's account", text: $model.serverPassword)
-                            .textFieldStyle(.roundedBorder)
-                            .disabled(!model.config.server.useKeychainPassword)
-                        Toggle("Keep the password in the Keychain", isOn: $model.config.server.useKeychainPassword)
-                        Hint("Off, the password is read from the address above, where it is written in clear.")
-                    }
-                }
-            }
-            SettingsSection("Chats", symbolName: "bubble.left.and.bubble.right") {
-                ArrayField(title: "Joined at start", values: $model.config.server.channels)
-                Hint("Numbers of the public chats the bot enters each time it connects; 1 is the main chat. While the bot runs, the Live pane lists the chats by name and lets it join or leave them.")
-            }
-            SettingsSection("Reconnection", symbolName: "arrow.triangle.2.circlepath") {
-                NumericField("Wait before retrying", value: $model.config.server.reconnectDelay, suffix: "seconds")
-                IntField("Attempts", value: $model.config.server.maxReconnectAttempts, suffix: "0 = keep trying")
-            }
+        SettingsSection("Connection", symbolName: "network", intro: "Where the bot connects, and with which account.",
+                        footer: "Without the Keychain, the password is read from the address, where it is written in clear.") {
+            TextField("Address", text: $model.config.server.url, prompt: Text("wired://login@host:4871"))
+            SecureField("Password", text: $model.serverPassword, prompt: Text("Password of the bot's account"))
+                .disabled(!model.config.server.useKeychainPassword)
+            Toggle("Keep the password in the Keychain", isOn: $model.config.server.useKeychainPassword)
+        }
+        SettingsSection("Chats", symbolName: "bubble.left.and.bubble.right",
+                        footer: "Numbers of the public chats the bot enters each time it connects; 1 is the main chat. While the bot runs, the Live pane lists the chats by name and lets it join or leave them.") {
+            ArrayField(title: "Joined at start", values: $model.config.server.channels)
+        }
+        SettingsSection("Reconnection", symbolName: "arrow.triangle.2.circlepath") {
+            NumericField("Wait before retrying", value: $model.config.server.reconnectDelay, suffix: "seconds")
+            IntField("Attempts", value: $model.config.server.maxReconnectAttempts, suffix: "0 = keep trying")
         }
     }
 }
@@ -460,51 +557,47 @@ struct IdentityPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Header(title: "Identity", subtitle: "How the bot appears to the people on the server.")
-            SettingsSection("Profile", symbolName: "person.crop.circle") {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 8) {
-                        IdentityIconPreview(image: model.identityIconImage)
-                        HStack(spacing: 6) {
-                            Button("Choose…") { model.chooseIdentityIcon() }
-                            Button(role: .destructive) {
-                                model.clearIdentityIcon()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .disabled(model.config.identity.icon == nil)
-                            .help("Back to the default Wired icon")
-                        }
-                        .controlSize(.small)
+        SettingsSection("Profile", symbolName: "person.crop.circle", intro: "How the bot appears to the people on the server.",
+                        footer: "Nick, status and icon change on the server as soon as you save, without reconnecting.") {
+            LabeledContent("Icon") {
+                HStack(spacing: 10) {
+                    IdentityIconPreview(image: model.identityIconImage)
+                    Button("Choose…") { model.chooseIdentityIcon() }
+                    Button(role: .destructive) {
+                        model.clearIdentityIcon()
+                    } label: {
+                        Image(systemName: "trash")
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        FieldRow("Nick") {
-                            TextField("Nick", text: $model.config.identity.nick)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        FieldRow("Status") {
-                            TextField("Shown under the nick", text: $model.config.identity.status)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        Hint("Nick, status and icon change on the server as soon as you save, without reconnecting.")
-                    }
+                    .disabled(model.config.identity.icon == nil)
+                    .help("Back to the default Wired icon")
                 }
             }
-            SettingsSection("What the bot knows about itself", symbolName: "text.quote") {
-                TextEditor(text: Binding(
-                    get: { model.config.identity.identityPreamble ?? "" },
-                    set: { model.config.identity.identityPreamble = $0.isEmpty ? nil : $0 }
-                ))
-                .font(.body)
-                .frame(height: 120)
-                .padding(4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
-                Hint("Placed before the system prompt. Leave it empty for the built-in introduction (name, server, model, what the bot can do).")
+            TextField("Nick", text: $model.config.identity.nick)
+            TextField("Status", text: $model.config.identity.status, prompt: Text("Shown under the nick"))
+        }
+        SettingsSection("What the bot knows about itself", symbolName: "text.quote",
+                        footer: "Placed before the system prompt. Leave it empty for the built-in introduction (name, server, model, what the bot can do).") {
+            PromptEditor(text: Binding(
+                get: { model.config.identity.identityPreamble ?? "" },
+                set: { model.config.identity.identityPreamble = $0.isEmpty ? nil : $0 }
+            ), height: 120)
+            LabeledContent("Values") {
                 TokenHelp(tokens: ["{nick}", "{model}", "{provider}", "{status}", "{server}"])
             }
         }
+    }
+}
+
+/// A few lines of free text in a form row, on the row's own background.
+struct PromptEditor: View {
+    @Binding var text: String
+    let height: CGFloat
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .frame(height: height)
     }
 }
 
@@ -512,80 +605,55 @@ struct IdentityPane: View {
 
 struct TriggerEditor: View {
     @Binding var trigger: TriggerConfig
-    let delete: () -> Void
 
     private var isMessageTrigger: Bool {
         !Set(trigger.eventTypes).isDisjoint(with: ["chat", "private", "all"])
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsSection("When", symbolName: "bolt") {
-                FieldRow("Name") {
-                    TextField("Name", text: $trigger.name)
-                        .textFieldStyle(.roundedBorder)
+        SettingsSection("When", symbolName: "bolt") {
+            TextField("Name", text: $trigger.name)
+            TriggerEventTypesPicker(values: $trigger.eventTypes)
+            VStack(alignment: .leading, spacing: 4) {
+                TextField(text: $trigger.pattern, prompt: Text(".*")) {
+                    Text("Pattern").font(.body)
                 }
-                TriggerEventTypesPicker(values: $trigger.eventTypes)
-                FieldRow("Pattern") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        TextField(".*", text: $trigger.pattern)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.body, design: .monospaced))
-                        if let problem = patternProblem {
-                            Label(problem, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        } else {
-                            Hint(isMessageTrigger
-                                 ? "A regular expression matched against the message. ^!ping$ is the message “!ping” alone; .* is any message."
-                                 : "A regular expression matched against what the event is about (a nick, a file name, a subject…). .* fires every time.")
-                        }
-                    }
-                }
-                FieldRow("Options") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Enabled", isOn: $trigger.isEnabled)
-                        Toggle("Case sensitive", isOn: $trigger.caseSensitive)
-                    }
-                }
-                NumericField("Cooldown", value: $trigger.cooldownSeconds, suffix: "seconds before it can fire again")
-            }
-
-            SettingsSection("Then", symbolName: "text.bubble") {
-                Picker("", selection: $trigger.useLLM) {
-                    Text("Say a fixed text").tag(false)
-                    Text("Ask the model").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                if trigger.useLLM {
-                    FieldRow("Instruction") {
-                        TextField("Optional, placed before what triggered it", text: Binding(
-                            get: { trigger.llmPromptPrefix ?? "" },
-                            set: { trigger.llmPromptPrefix = $0.isEmpty ? nil : $0 }
-                        ))
-                        .textFieldStyle(.roundedBorder)
-                    }
+                .font(.system(.body, design: .monospaced))
+                if let problem = patternProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 } else {
-                    FieldRow("Text") {
-                        TextField("What the bot says", text: Binding(
-                            get: { trigger.response ?? "" },
-                            set: { trigger.response = $0.isEmpty ? nil : $0 }
-                        ))
-                        .textFieldStyle(.roundedBorder)
-                    }
-                }
-                FieldRow("Values") {
-                    TokenHelp(tokens: tokens)
+                    Hint(isMessageTrigger
+                         ? "A regular expression matched against the message. ^!ping$ is the message “!ping” alone; .* is any message."
+                         : "A regular expression matched against what the event is about (a nick, a file name, a subject…). .* fires every time.")
                 }
             }
+            Toggle("Enabled", isOn: $trigger.isEnabled)
+            Toggle("Case sensitive", isOn: $trigger.caseSensitive)
+            NumericField("Cooldown", value: $trigger.cooldownSeconds, suffix: "seconds before it can fire again")
+        }
 
-            HStack {
-                Button(role: .destructive, action: delete) {
-                    Label("Delete Trigger", systemImage: "trash")
-                }
-                Spacer()
+        SettingsSection("Then", symbolName: "text.bubble") {
+            Picker("Action", selection: $trigger.useLLM) {
+                Text("Say a fixed text").tag(false)
+                Text("Ask the model").tag(true)
+            }
+            .pickerStyle(.segmented)
+
+            if trigger.useLLM {
+                TextField("Instruction", text: Binding(
+                    get: { trigger.llmPromptPrefix ?? "" },
+                    set: { trigger.llmPromptPrefix = $0.isEmpty ? nil : $0 }
+                ), prompt: Text("Optional, placed before what triggered it"))
+            } else {
+                TextField("Text", text: Binding(
+                    get: { trigger.response ?? "" },
+                    set: { trigger.response = $0.isEmpty ? nil : $0 }
+                ), prompt: Text("What the bot says"))
+            }
+            LabeledContent("Values") {
+                TokenHelp(tokens: tokens)
             }
         }
     }
@@ -615,53 +683,57 @@ struct TriggerEditor: View {
 
 struct ServicePane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
+    @State private var showUninstallConfirmation = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Header(title: "Service", subtitle: "The bot runs in the background as a launchd agent of your account; this window can be closed.")
-            SettingsSection("Background service", symbolName: "gearshape.2") {
-                HStack(spacing: 10) {
+        SettingsSection("Background service", symbolName: "gearshape.2", intro: "The bot runs in the background as a launchd agent of your account; this window can be closed.") {
+            LabeledContent {
+                Button("Install") { Task { await model.installBot() } }
+                    .disabled(model.installState != .uninstalled || model.isBusy)
+                Button("Uninstall…", role: .destructive) { showUninstallConfirmation = true }
+                    .disabled(model.installState == .running || model.installState == .uninstalled || model.isBusy)
+            } label: {
+                HStack(spacing: 8) {
                     StatusDot(color: model.botStatusColor)
                     Text(model.botStatusTitle)
-                    Spacer()
-                    Button("Install") { Task { await model.installBot() } }
-                        .disabled(model.installState != .uninstalled || model.isBusy)
-                    Button("Uninstall", role: .destructive) { Task { await model.uninstallBot() } }
-                        .disabled(model.installState == .running || model.installState == .uninstalled || model.isBusy)
                 }
-                Toggle("Start the bot when I log in", isOn: Binding(
-                    get: { model.launchAtLogin },
-                    set: { model.toggleLaunchAtLogin($0) }
-                ))
             }
+            Toggle("Start the bot when I log in", isOn: Binding(
+                get: { model.launchAtLogin },
+                set: { model.toggleLaunchAtLogin($0) }
+            ))
+        }
+        .confirmationDialog("Uninstall the bot?", isPresented: $showUninstallConfirmation) {
+            Button("Uninstall", role: .destructive) { Task { await model.uninstallBot() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its program, its configuration (the model's API key included), its logs, its launch agent and the server password kept in the Keychain are removed from this Mac.")
+        }
 
-            SettingsSection("Files", symbolName: "folder") {
-                PathRow(title: "Configuration", value: model.configURL.path)
-                PathRow(title: "Program", value: model.binaryURL.path)
-                PathRow(title: "Launch agent", value: model.launchAgentPlistURL.path)
-                PathRow(title: "Folder", value: model.applicationSupportURL.path)
-                HStack {
-                    Button("Show in Finder") { model.revealRuntimeFolder() }
-                    Button("Open Configuration File") { model.openConfigFile() }
-                }
-                Hint("The configuration holds the model's API key: it is readable by your account only.")
+        SettingsSection("Files", symbolName: "folder",
+                        footer: "The configuration holds the model's API key: it is readable by your account only.") {
+            PathRow(title: "Configuration", value: model.configURL.path)
+            PathRow(title: "Program", value: model.binaryURL.path)
+            PathRow(title: "Launch agent", value: model.launchAgentPlistURL.path)
+            PathRow(title: "Folder", value: model.applicationSupportURL.path)
+            PathRow(title: "PID file", value: model.config.daemon.pidFile)
+            HStack {
+                Button("Show in Finder") { model.revealRuntimeFolder() }
+                Button("Open Configuration File") { model.openConfigFile() }
+                Spacer()
             }
+        }
 
-            SettingsSection("Logging", symbolName: "doc.text") {
-                FieldRow("Level") {
-                    Picker("", selection: $model.config.daemon.logLevel) {
-                        ForEach(["VERBOSE", "DEBUG", "INFO", "WARNING", "ERROR"], id: \.self) { Text($0.capitalized).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                Hint("Debug and Verbose write every message the bot reads, private ones included. Keep Info unless you are looking for a problem.")
-                PathField(title: "Extra log file", path: Binding(
-                    get: { model.config.daemon.logFile ?? "" },
-                    set: { model.config.daemon.logFile = $0.isEmpty ? nil : $0 }
-                )) {}
-                PathField(title: "PID file", path: $model.config.daemon.pidFile) {}
+        SettingsSection("Logging", symbolName: "doc.text",
+                        footer: "Debug and Verbose write every message the bot reads, private ones included. Keep Info unless you are looking for a problem.") {
+            Picker("Level", selection: $model.config.daemon.logLevel) {
+                ForEach(["VERBOSE", "DEBUG", "INFO", "WARNING", "ERROR"], id: \.self) { Text($0.capitalized).tag($0) }
             }
+            .pickerStyle(.segmented)
+            PathField(title: "Extra log file", path: Binding(
+                get: { model.config.daemon.logFile ?? "" },
+                set: { model.config.daemon.logFile = $0.isEmpty ? nil : $0 }
+            )) { model.chooseLogFile() }
         }
     }
 }

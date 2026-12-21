@@ -21,7 +21,7 @@ struct LogsPane: View {
     var body: some View {
         let shown = lines
         VStack(alignment: .leading, spacing: 12) {
-            Header(title: "Logs", subtitle: "The end of the bot's log files. Set how much is written in Service.")
+            Header(subtitle: "The end of the bot's log files. Set how much is written in Service.")
             HStack(spacing: 10) {
                 Picker("", selection: $minimum) {
                     Text("Everything").tag(LogLine.Level.debug)
@@ -78,9 +78,8 @@ struct LogsPane: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
                 .staysAtBottom(follows)
+                .contentSurface()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
