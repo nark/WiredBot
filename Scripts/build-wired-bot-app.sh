@@ -179,6 +179,20 @@ cat > "$INFO_PLIST" <<PLIST
 </plist>
 PLIST
 
+# Help Book, built from the documentation of the website by Scripts/build-help-books.sh of the
+# Wired3 repository. WIRED_HELP_BOOKS_DIR is the folder that script wrote to.
+HELP_BOOK_NAME="Wired Bot.help"
+HELP_BOOK_ID="fr.read-write.WiredBot.help"
+HELP_BOOK_SOURCE="${WIRED_HELP_BOOKS_DIR:+$WIRED_HELP_BOOKS_DIR/$HELP_BOOK_NAME}"
+if [[ -n "$HELP_BOOK_SOURCE" && -f "$HELP_BOOK_SOURCE/Contents/Info.plist" ]]; then
+  echo "==> Adding the Help Book"
+  cp -R "$HELP_BOOK_SOURCE" "$RESOURCES_DIR/"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleHelpBookFolder string $HELP_BOOK_NAME" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleHelpBookName string $HELP_BOOK_ID" "$INFO_PLIST"
+else
+  echo "==> No Help Book (set WIRED_HELP_BOOKS_DIR to the folder that holds $HELP_BOOK_NAME): the application is built without it"
+fi
+
 resolve_signing_identity() {
   if [[ -n "${APPLE_SIGN_IDENTITY:-}" ]]; then
     echo "$APPLE_SIGN_IDENTITY"

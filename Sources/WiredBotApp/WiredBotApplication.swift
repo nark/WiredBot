@@ -61,6 +61,11 @@ struct WiredBotApplication: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+            CommandGroup(replacing: .help) {
+                Button("Wired Bot Help") { HelpBook.open() }
+                    .keyboardShortcut("?", modifiers: .command)
+                    .disabled(!HelpBook.isAvailable)
+            }
         }
 
         MenuBarExtra("Wired Bot", systemImage: model.menuBarSymbolName) {
@@ -68,6 +73,21 @@ struct WiredBotApplication: App {
                 .environmentObject(model)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// The Help Book the release build places in the bundle (`CFBundleHelpBookName` in Info.plist).
+/// A build without it, such as `swift run`, has no book: the commands are then unavailable.
+enum HelpBook {
+    static var isAvailable: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleHelpBookName") != nil
+    }
+
+    @MainActor
+    static func open() {
+        // A menu bar application is not in front when its menu is used.
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApplication.shared.showHelp(nil)
     }
 }
 

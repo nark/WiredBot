@@ -45,6 +45,10 @@ struct WiredBotMenuView: View {
                 Task { await model.checkProvider() }
             }
 
+            if HelpBook.isAvailable {
+                Button("Wired Bot Help") { HelpBook.open() }
+            }
+
             Divider()
 
             Button("Quit Wired Bot") {
