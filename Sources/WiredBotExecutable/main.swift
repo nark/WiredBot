@@ -82,7 +82,9 @@ struct RunCommand: ParsableCommand {
                                 identityStore: ServerIdentityStore(fileURL: URL(fileURLWithPath: identityFile)),
                                 conversationStoreURL: URL(fileURLWithPath:
                                     URL(fileURLWithPath: config).deletingPathExtension().path + ".conversations.json"),
-                                statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: config)))
+                                statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: config)),
+                                controlDirectory: BotControl.directory(forConfigAt: URL(fileURLWithPath: config)),
+                                activityURL: BotActivityLog.fileURL(forConfigAt: URL(fileURLWithPath: config)))
         let configPath = config
         let verboseEnabled = verbose
 

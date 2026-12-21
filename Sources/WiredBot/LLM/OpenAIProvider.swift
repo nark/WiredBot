@@ -27,7 +27,15 @@ public class OpenAIProvider: LLMProvider {
 
         let body: [String: Any] = [
             "model": config.model,
-            "messages": messages.map { ["role": $0.role, "content": $0.content] },
+            "messages": messages.map { message -> [String: Any] in
+                guard !message.images.isEmpty else { return ["role": message.role, "content": message.content] }
+                var parts: [[String: Any]] = message.images.map {
+                    ["type": "image_url",
+                     "image_url": ["url": "data:\($0.mediaType);base64,\($0.data.base64EncodedString())"]]
+                }
+                parts.append(["type": "text", "text": message.content])
+                return ["role": message.role, "content": parts]
+            },
             "max_tokens": config.maxTokens,
             "temperature": config.temperature
         ]

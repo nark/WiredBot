@@ -18,6 +18,58 @@ public struct BotStatus: Codable, Equatable {
     /// When the bot entered this state.
     public var since: Date
 
+    // What follows is filled while the bot runs; a file written by an older bot has none of it.
+
+    /// The name the server gives itself.
+    public var serverName: String?
+    /// When the bot process started.
+    public var started: Date?
+    public var provider: String?
+    public var model: String?
+    /// The public chats of the server, with who is in those the bot has joined.
+    public var chats: [Chat]?
+    public var counters: Counters?
+
+    public struct Chat: Codable, Equatable, Identifiable {
+        public var id: UInt32
+        public var name: String
+        public var joined: Bool
+        public var topic: String?
+        public var users: [User]
+
+        public init(id: UInt32, name: String, joined: Bool, topic: String? = nil, users: [User] = []) {
+            self.id = id
+            self.name = name
+            self.joined = joined
+            self.topic = topic
+            self.users = users
+        }
+    }
+
+    public struct User: Codable, Equatable, Identifiable {
+        public var id: UInt32
+        public var nick: String
+
+        public init(id: UInt32, nick: String) {
+            self.id = id
+            self.nick = nick
+        }
+    }
+
+    public struct Counters: Codable, Equatable {
+        public var messagesSeen = 0
+        public var repliesSent = 0
+        public var triggersFired = 0
+        public var llmCalls = 0
+        public var llmErrors = 0
+        /// How long the model took to answer, last time.
+        public var lastLLMSeconds: Double?
+        public var lastError: String?
+        public var lastErrorDate: Date?
+
+        public init() {}
+    }
+
     public init(pid: Int32, state: State, server: String, nick: String, since: Date) {
         self.pid = pid
         self.state = state

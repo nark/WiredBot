@@ -5,16 +5,54 @@ import Foundation
 
 // MARK: - Message model
 
+/// An image shown to the model with a message.
+public struct LLMImage: Equatable {
+    public let mediaType: String
+    public let data: Data
+
+    public init(mediaType: String, data: Data) {
+        self.mediaType = mediaType
+        self.data = data
+    }
+
+    /// An image from its bytes; the type is read from them, since a preview may have been
+    /// converted. Nil when the bytes are not an image a model takes (JPEG, PNG, GIF, WebP).
+    public init?(data: Data) {
+        let head = [UInt8](data.prefix(12))
+        let type: String
+        if head.starts(with: [0xFF, 0xD8, 0xFF]) {
+            type = "image/jpeg"
+        } else if head.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            type = "image/png"
+        } else if head.starts(with: [0x47, 0x49, 0x46, 0x38]) {
+            type = "image/gif"
+        } else if head.count == 12, head.starts(with: [0x52, 0x49, 0x46, 0x46]), Array(head[8...]) == [0x57, 0x45, 0x42, 0x50] {
+            type = "image/webp"
+        } else {
+            return nil
+        }
+        self.init(mediaType: type, data: data)
+    }
+}
+
 public struct LLMMessage: Codable {
     public let role: String  // "system" | "user" | "assistant"
     public let content: String
     /// Wall-clock time when this message was added. Used for temporal expiry.
     public let timestamp: Date
+    /// Images sent with this message. They go with the request only: never kept in a
+    /// conversation, never written to disk.
+    public var images: [LLMImage] = []
 
-    public init(role: String, content: String, timestamp: Date = Date()) {
+    enum CodingKeys: String, CodingKey {
+        case role, content, timestamp
+    }
+
+    public init(role: String, content: String, timestamp: Date = Date(), images: [LLMImage] = []) {
         self.role      = role
         self.content   = content
         self.timestamp = timestamp
+        self.images    = images
     }
 }
 

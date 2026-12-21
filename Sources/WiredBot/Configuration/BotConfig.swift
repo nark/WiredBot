@@ -165,12 +165,15 @@ public struct LLMConfig: Codable, Equatable {
     /// When true, the oldest half of the context is summarised via LLM instead of
     /// being silently dropped. Requires an extra LLM call when the context is full.
     public var enableSummarization: Bool = false
+    /// The model can look at images: those sent in chat or in private are shown to it.
+    /// Off by default, since a model that cannot refuses the whole request.
+    public var vision: Bool = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case provider, endpoint, apiKey, model, systemPrompt, temperature, maxTokens
-        case contextMessages, timeoutSeconds, contextMaxAgeSeconds, enableSummarization
+        case contextMessages, timeoutSeconds, contextMaxAgeSeconds, enableSummarization, vision
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -186,6 +189,7 @@ public struct LLMConfig: Codable, Equatable {
         try c.encode(timeoutSeconds, forKey: .timeoutSeconds)
         try c.encode(contextMaxAgeSeconds, forKey: .contextMaxAgeSeconds)
         try c.encode(enableSummarization, forKey: .enableSummarization)
+        try c.encode(vision, forKey: .vision)
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +205,7 @@ public struct LLMConfig: Codable, Equatable {
         timeoutSeconds       = try c.decodeIfPresent(Double.self, forKey: .timeoutSeconds)       ?? 30.0
         contextMaxAgeSeconds = try c.decodeIfPresent(Double.self, forKey: .contextMaxAgeSeconds) ?? 7200.0
         enableSummarization  = try c.decodeIfPresent(Bool.self, forKey: .enableSummarization)  ?? false
+        vision               = try c.decodeIfPresent(Bool.self, forKey: .vision)               ?? false
     }
 }
 

@@ -23,7 +23,11 @@ public class OllamaProvider: LLMProvider {
         let body: [String: Any] = [
             "model": config.model,
             "stream": false,
-            "messages": messages.map { ["role": $0.role, "content": $0.content] },
+            "messages": messages.map { message -> [String: Any] in
+                var entry: [String: Any] = ["role": message.role, "content": message.content]
+                if !message.images.isEmpty { entry["images"] = message.images.map { $0.data.base64EncodedString() } }
+                return entry
+            },
             "options": ["temperature": config.temperature, "num_predict": config.maxTokens]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

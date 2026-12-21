@@ -37,6 +37,10 @@ public struct EventTriggerMatch {
 public final class TriggerEngine {
     private var triggers: [TriggerConfig]
 
+    /// Values every template can use besides those of its event ({bot}, {server}, {time}…).
+    /// Given the variables of the event, so that a chat number in them can be used.
+    public var builtins: (([String: String]) -> [String: String])?
+
     // Per-trigger-per-user cooldown: "triggerName|nick" -> last fired date
     private var cooldowns: [String: Date] = [:]
     private let lock = NSLock()
@@ -207,7 +211,9 @@ public final class TriggerEngine {
     /// Replaces {key} placeholders in `template` with `variables`.
     public func format(_ template: String, with variables: [String: String]) -> String {
         var result = template
-        for (key, value) in variables {
+        // The values of the event win over the built-in ones.
+        let all = (builtins?(variables) ?? [:]).merging(variables) { _, own in own }
+        for (key, value) in all {
             result = result.replacingOccurrences(of: "{\(key)}", with: value)
         }
         return result

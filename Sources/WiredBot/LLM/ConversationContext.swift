@@ -120,6 +120,7 @@ public final class ConversationContext {
     public func buildMessages(systemPrompt: String,
                               channelAwareness: String? = nil,
                               userInput: String,
+                              userImages: [LLMImage] = [],
                               maxAgeSeconds: Double  = 0) -> [LLMMessage] {
         lock.lock(); defer { lock.unlock() }
 
@@ -138,7 +139,7 @@ public final class ConversationContext {
         let filtered = history.filter { $0.timestamp > cutoff }
         let dropped  = total - filtered.count
         msgs += filtered
-        msgs.append(LLMMessage(role: "user", content: userInput))
+        msgs.append(LLMMessage(role: "user", content: userInput, images: userImages))
 
         BotLogger.debug(
             "[ctx] buildMessages → \(msgs.count) msg(s) total " +

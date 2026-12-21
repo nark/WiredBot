@@ -83,16 +83,35 @@ public final class BotController: NSObject {
 
     private let identityStore: ServerIdentityStore?
 
+    // Live state shown to the operator, and orders taken from them.
+    private let controlDirectory: URL?
+    private let activity: BotActivityLog?
+    private let liveLock = NSLock()
+    private var currentState: BotStatus.State = .connecting
+    private var stateSince = Date()
+    private let started = Date()
+    private var statusDirty = false
+    private var counters = BotStatus.Counters()
+    private var joinedChats: Set<UInt32> = []
+    private var chatNames: [UInt32: String] = [:]
+    private var chatTopics: [UInt32: String] = [:]
+    private var controlTimer: DispatchSourceTimer?
+
     // MARK: - Init
 
     /// - Parameter identityStore: where server identities are remembered; without it any
     ///   server identity is accepted.
     /// - Parameter conversationStoreURL: where conversations are written when
     ///   `memory.persist` is on; without it they are never written.
+    /// - Parameter controlDirectory: where the operator leaves orders (see `BotControl`); without
+    ///   it the bot takes none.
+    /// - Parameter activityURL: where the bot writes what it lately saw and did.
     public init(config: BotConfig, identityStore: ServerIdentityStore? = nil, conversationStoreURL: URL? = nil,
-                statusURL: URL? = nil) {
+                statusURL: URL? = nil, controlDirectory: URL? = nil, activityURL: URL? = nil) {
         self.config         = config
         self.statusURL      = statusURL
+        self.controlDirectory = controlDirectory
+        self.activity       = activityURL.map { BotActivityLog(url: $0) }
         self.identityStore  = identityStore
         self.conversationStoreURL = conversationStoreURL
         self.triggerEngine  = TriggerEngine(triggers: config.triggers)
@@ -100,6 +119,250 @@ public final class BotController: NSObject {
         self.llmProvider    = LLMProviderFactory.create(from: config.llm)
         super.init()
         self.eventDispatcher = EventDispatcher(bot: self)
+        self.triggerEngine.builtins = { [weak self] variables in self?.builtinVariables(for: variables) ?? [:] }
+    }
+
+    // MARK: - Attachments
+
+    /// A file sent with a chat or private message, as the server describes it.
+    public struct Attachment: Decodable, Equatable {
+        public let id: String
+        public let name: String
+        public let mediaType: String
+        public let size: UInt64
+        public let inlinePreview: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, size
+            case mediaType = "media_type"
+            case inlinePreview = "inline_preview"
+        }
+
+        public var isImage: Bool { mediaType.lowercased().hasPrefix("image/") }
+    }
+
+    public static func attachments(in message: P7Message) -> [Attachment] {
+        (message.stringList(forField: "wired.attachment.descriptors") ?? [])
+            .compactMap { try? JSONDecoder().decode(Attachment.self, from: Data($0.utf8)) }
+    }
+
+    /// What the model reads for a message: its text, then one line per attached file. Without
+    /// this a message that is only a picture reached the model empty.
+    static func describe(text: String, attachments: [Attachment], visible: Set<String>) -> String {
+        guard !attachments.isEmpty else { return text }
+        let lines = attachments.map { attachment -> String in
+            if attachment.isImage {
+                return visible.contains(attachment.id)
+                    ? "[image attached: \(attachment.name)]"
+                    : "[image attached: \(attachment.name) — you cannot see it, only its name]"
+            }
+            return "[file attached: \(attachment.name) (\(attachment.mediaType)) — you cannot open it]"
+        }
+        return ([text] + lines).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private var previewWaiters: [String: (Data?) -> Void] = [:]
+    private let previewLock = NSLock()
+    static let maxImagesPerMessage = 2
+
+    /// The images of `attachments` the model can be shown: when `llm.vision` is on, those the
+    /// server gives a preview of (at most two a message). Calls back on the main queue.
+    public func loadImages(of attachments: [Attachment], completion: @escaping ([String: LLMImage]) -> Void) {
+        let wanted = config.llm.vision
+            ? Array(attachments.filter { $0.isImage && $0.inlinePreview }.prefix(Self.maxImagesPerMessage))
+            : []
+        guard !wanted.isEmpty, let connection, let spec, connection.isConnected() else {
+            completion([:])
+            return
+        }
+        var loaded: [String: LLMImage] = [:]
+        let group = DispatchGroup()
+        for attachment in wanted {
+            group.enter()
+            var answered = false
+            let finish: (Data?) -> Void = { data in
+                // Called on the main queue, by the answer or by the timeout, whichever is first.
+                guard !answered else { return }
+                answered = true
+                if let data, let image = LLMImage(data: data) { loaded[attachment.id] = image }
+                group.leave()
+            }
+            previewLock.lock()
+            previewWaiters[attachment.id.lowercased()] = finish
+            previewLock.unlock()
+            let request = P7Message(withName: "wired.attachment.get_preview", spec: spec)
+            request.addParameter(field: "wired.attachment.id", value: attachment.id)
+            _ = connection.send(message: request)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                self?.receivePreview(of: attachment.id, data: nil)
+            }
+        }
+        group.notify(queue: .main) { completion(loaded) }
+    }
+
+    /// The server's answer to a preview request (or nil when none came in time).
+    public func receivePreview(of attachmentID: String, data: Data?) {
+        previewLock.lock()
+        let waiter = previewWaiters.removeValue(forKey: attachmentID.lowercased())
+        previewLock.unlock()
+        guard let waiter else { return }
+        if Thread.isMainThread { waiter(data) } else { DispatchQueue.main.async { waiter(data) } }
+    }
+
+    // MARK: - Live state and orders
+
+    /// What every trigger template can use: {bot}, {server}, {model}, {time}, {date}, and for an
+    /// event that happens in a chat {users} (how many are there) and {userList} (their nicks).
+    func builtinVariables(for variables: [String: String]) -> [String: String] {
+        let time = DateFormatter()
+        time.dateStyle = .none
+        time.timeStyle = .short
+        let day = DateFormatter()
+        day.dateStyle = .long
+        day.timeStyle = .none
+        let now = Date()
+        var values = [
+            "bot": config.identity.nick,
+            "server": connection?.serverInfo?.serverName ?? "",
+            "model": config.llm.model,
+            "time": time.string(from: now),
+            "date": day.string(from: now)
+        ]
+        if let chatID = variables["chatID"].flatMap({ UInt32($0) }), let users = channelUsers[chatID] {
+            values["users"] = "\(users.count)"
+            values["userList"] = users.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                .joined(separator: ", ")
+        }
+        return values
+    }
+
+    /// Records something for the operator's live view.
+    public func record(_ entry: BotActivity) {
+        activity?.record(entry)
+    }
+
+    /// Changes the counters shown to the operator.
+    public func count(_ change: (inout BotStatus.Counters) -> Void) {
+        liveLock.lock()
+        change(&counters)
+        statusDirty = true
+        liveLock.unlock()
+    }
+
+    private func markStatusDirty() {
+        liveLock.lock()
+        statusDirty = true
+        liveLock.unlock()
+    }
+
+    public func setChatName(_ name: String, for chatID: UInt32) {
+        chatNames[chatID] = name
+        markStatusDirty()
+    }
+
+    public func setTopic(_ topic: String, for chatID: UInt32) {
+        chatTopics[chatID] = topic
+        markStatusDirty()
+    }
+
+    /// The topic of a chat, once the server has sent it (nil before).
+    public func topic(ofChat chatID: UInt32) -> String? { chatTopics[chatID] }
+
+    public func name(ofChat chatID: UInt32) -> String {
+        chatNames[chatID] ?? (chatID == 1 ? "Public Chat" : "Chat \(chatID)")
+    }
+
+    /// The bot's own number on the server, once logged in.
+    public var ownUserID: UInt32? { connection?.userID }
+
+    /// The bot is no longer in `chatID` (it left, or was put out).
+    public func noteLeft(chat chatID: UInt32) {
+        joinedChats.remove(chatID)
+        channelUsers[chatID] = nil
+        markStatusDirty()
+    }
+
+    /// Every half second, on the main queue: carries out the operator's orders and writes the
+    /// status when something changed.
+    private func startControlTimer() {
+        if let controlDirectory {
+            try? BotControl.prepare(controlDirectory)
+            BotControl.discardAll(in: controlDirectory)
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            if let controlDirectory = self.controlDirectory {
+                for command in BotControl.drain(controlDirectory) { self.perform(command) }
+            }
+            self.liveLock.lock()
+            let dirty = self.statusDirty
+            self.statusDirty = false
+            self.liveLock.unlock()
+            if dirty { self.writeStatus() }
+        }
+        timer.resume()
+        controlTimer = timer
+    }
+
+    /// Carries out one order of the operator. What the operator makes the bot say is sent as
+    /// written: neither cut to the reply length nor delayed by the rate limit.
+    public func perform(_ command: BotCommand) {
+        let text = command.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if command.action == .reconnect {
+            BotLogger.info("Operator: reconnect")
+            record(BotActivity(.system, text: "Reconnecting, as asked by the operator"))
+            connection?.disconnect()
+            return
+        }
+        guard let connection, let spec, connection.isConnected() else {
+            BotLogger.warning("Operator order '\(command.action.rawValue)' dropped: not connected")
+            record(BotActivity(.error, text: "Not connected: the order was not carried out"))
+            return
+        }
+        switch command.action {
+        case .say, .me:
+            guard let chatID = command.chat, !text.isEmpty else { return }
+            guard joinedChats.contains(chatID) else {
+                record(BotActivity(.error, chat: chatID, text: "The bot is not in \(name(ofChat: chatID)): nothing was sent"))
+                return
+            }
+            let isAction = command.action == .me
+            let message = P7Message(withName: isAction ? "wired.chat.send_me" : "wired.chat.send_say", spec: spec)
+            message.addParameter(field: "wired.chat.id", value: chatID)
+            message.addParameter(field: isAction ? "wired.chat.me" : "wired.chat.say", value: text)
+            _ = connection.send(message: message)
+            lastBotPostByChannel[chatID] = Date()
+            BotLogger.info("Operator: \(isAction ? "action" : "message") sent to chat \(chatID)")
+            record(BotActivity(isAction ? .botAction : .botSay, chat: chatID, nick: config.identity.nick,
+                               text: text, byOperator: true))
+        case .privateMessage:
+            guard let userID = command.user, !text.isEmpty else { return }
+            let message = P7Message(withName: "wired.message.send_message", spec: spec)
+            message.addParameter(field: "wired.user.id", value: userID)
+            message.addParameter(field: "wired.message.message", value: text)
+            _ = connection.send(message: message)
+            BotLogger.info("Operator: private message sent to user \(userID)")
+            record(BotActivity(.privateOut, nick: nick(ofUser: userID) ?? "User\(userID)", byOperator: true))
+        case .join:
+            guard let chatID = command.chat, !joinedChats.contains(chatID) else { return }
+            BotLogger.info("Operator: joining chat \(chatID)")
+            _ = connection.joinChat(chatID: chatID)
+            joinedChats.insert(chatID)
+            record(BotActivity(.system, chat: chatID, text: "Joined \(name(ofChat: chatID))"))
+        case .leave:
+            guard let chatID = command.chat, joinedChats.contains(chatID) else { return }
+            BotLogger.info("Operator: leaving chat \(chatID)")
+            let message = P7Message(withName: "wired.chat.leave_chat", spec: spec)
+            message.addParameter(field: "wired.chat.id", value: chatID)
+            _ = connection.send(message: message)
+            noteLeft(chat: chatID)
+            record(BotActivity(.system, chat: chatID, text: "Left \(name(ofChat: chatID))"))
+        case .reconnect:
+            break
+        }
+        markStatusDirty()
     }
 
     private static func makeContextManager(config: BotConfig, storeURL: URL?) -> ConversationContextManager {
@@ -172,6 +435,7 @@ public final class BotController: NSObject {
         }
         self.spec = loadedSpec
         self.isRunning = true
+        startControlTimer()
 
         do {
             try connectToServer()
@@ -189,19 +453,47 @@ public final class BotController: NSObject {
     public func stop() {
         isRunning = false
         connection?.disconnect()
+        controlTimer?.cancel()
+        controlTimer = nil
+        activity?.remove()
         if let statusURL { try? FileManager.default.removeItem(at: statusURL) }
     }
 
     /// Writes the state of the bot beside its configuration, when a status file was asked for.
     private func publish(_ state: BotStatus.State) {
-        guard let statusURL else { return }
+        liveLock.lock()
+        currentState = state
+        stateSince = Date()
+        liveLock.unlock()
+        // The users of a chat are only touched on the main queue.
+        if Thread.isMainThread { writeStatus() } else { DispatchQueue.main.async { [weak self] in self?.writeStatus() } }
+    }
+
+    private func writeStatus() {
+        guard let statusURL, isRunning else { return }
         statusLock.lock()
         defer { statusLock.unlock() }
-        let url = config.server.url
-        let parsed = Url(withString: url)
-        let server = "\(parsed.hostname):\(parsed.port)"
-        BotStatus(pid: getpid(), state: state, server: server, nick: config.identity.nick, since: Date())
-            .write(to: statusURL)
+        let parsed = Url(withString: config.server.url)
+        liveLock.lock()
+        var status = BotStatus(pid: getpid(), state: currentState, server: "\(parsed.hostname):\(parsed.port)",
+                               nick: config.identity.nick, since: stateSince)
+        status.counters = counters
+        liveLock.unlock()
+        status.started = started
+        status.provider = config.llm.provider
+        status.model = config.llm.model
+        if status.state == .connected {
+            status.serverName = connection?.serverInfo?.serverName
+            let ids = Set(chatNames.keys).union(joinedChats).union(config.server.channels)
+            status.chats = ids.sorted().map { id in
+                let users = (channelUsers[id] ?? [:])
+                    .map { BotStatus.User(id: $0.key, nick: $0.value) }
+                    .sorted { $0.nick.localizedCaseInsensitiveCompare($1.nick) == .orderedAscending }
+                return BotStatus.Chat(id: id, name: name(ofChat: id), joined: joinedChats.contains(id),
+                                      topic: chatTopics[id], users: joinedChats.contains(id) ? users : [])
+            }
+        }
+        status.write(to: statusURL)
     }
 
     public func reload(config newConfig: BotConfig) {
@@ -357,8 +649,11 @@ public final class BotController: NSObject {
 
     public func handleLogin(connection: Connection) {
         BotLogger.info("Logged in as '\(config.identity.nick)' (userID: \(connection.userID ?? 0))")
-        publish(.connected)
         reconnectAttempts = 0
+        joinedChats = Set(config.server.channels)
+        chatTopics.removeAll()
+        record(BotActivity(.system, text: "Connected to \(connection.serverInfo?.serverName ?? connection.URI) as \(config.identity.nick)"))
+        publish(.connected)
         // User numbers belong to a server session: after a reconnection the same number may be
         // somebody else, who must not inherit a conversation.
         // Conversations kept per account are not concerned.
@@ -375,6 +670,8 @@ public final class BotController: NSObject {
         // Subscribe to board broadcasts so the server sends wired.board.post_added
         // and wired.board.thread_added to this connection.
         if let spec = self.spec {
+            // The names of the public chats, for the operator.
+            _ = connection.send(message: P7Message(withName: "wired.chat.get_chats", spec: spec))
             let sub = P7Message(withName: "wired.board.subscribe_boards", spec: spec)
             _ = connection.send(message: sub)
             BotLogger.info("Subscribed to board broadcasts")
@@ -398,6 +695,11 @@ public final class BotController: NSObject {
         if !ignored { reconnectPending = true }
         reconnectLock.unlock()
         guard !ignored else { return }
+        record(BotActivity(.system, text: "Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")"))
+        DispatchQueue.main.async { [weak self] in
+            self?.joinedChats.removeAll()
+            self?.channelUsers.removeAll()
+        }
         publish(identityRefused ? .refused : .disconnected)
 
         let maxAttempts = config.server.maxReconnectAttempts
@@ -463,6 +765,8 @@ public final class BotController: NSObject {
         _ = connection.send(message: msg)
         lastResponseDate = Date()
         lastBotPostByChannel[chatID] = Date()
+        count { $0.repliesSent += 1 }
+        record(BotActivity(.botSay, chat: chatID, nick: config.identity.nick, text: body))
         BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
     }
 
@@ -526,6 +830,8 @@ public final class BotController: NSObject {
         msg.addParameter(field: "wired.message.message", value: body)
         _ = connection.send(message: msg)
         lastResponseDate = Date()
+        count { $0.repliesSent += 1 }
+        record(BotActivity(.privateOut, nick: nick(ofUser: userID) ?? "User\(userID)"))
         BotLogger.debug("[private-\(userID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
     }
 
@@ -538,6 +844,7 @@ public final class BotController: NSObject {
     }
 
     public func fireEventTrigger(_ match: EventTriggerMatch, defaultChatID: UInt32? = nil) {
+        count { $0.triggersFired += 1 }
         let chatID = match.chatID ?? defaultChatID ?? config.server.channels.first ?? 1
 
         if match.trigger.useLLM {
@@ -573,7 +880,8 @@ public final class BotController: NSObject {
     ///   - Public channel: `"channel-<chatID>-<userID>"`
     ///   - Private DM:     `"private-<userID>"`
     public func dispatchLLM(input: String, nick: String, userID: UInt32,
-                            chatID: UInt32, isPrivate: Bool, prependNick: Bool = true) {
+                            chatID: UInt32, isPrivate: Bool, prependNick: Bool = true,
+                            images: [LLMImage] = []) {
         guard let llm = llmProvider else {
             BotLogger.warning("No LLM provider configured; ignoring message")
             return
@@ -637,6 +945,7 @@ public final class BotController: NSObject {
                     systemPrompt: system,
                     channelAwareness: awareness,
                     userInput: userTurn,
+                    userImages: images,
                     // A conversation kept on disk lives as long as the retention says.
                     maxAgeSeconds: self.contextManager.isPersistent && ctxKey.contains(ConversationContextManager.accountMarker)
                         ? self.config.memory.retentionDays * 86_400
@@ -649,6 +958,7 @@ public final class BotController: NSObject {
                 let t0    = Date()
                 let reply = try await llm.complete(messages: messages, config: llmCfg)
                 let elapsed = Date().timeIntervalSince(t0)
+                self.count { $0.llmCalls += 1; $0.lastLLMSeconds = elapsed }
 
                 BotLogger.debug(
                     "[\(ctxKey)] ← LLM replied in \(String(format: "%.2f", elapsed))s" +
@@ -667,6 +977,14 @@ public final class BotController: NSObject {
 
             } catch {
                 BotLogger.error("[\(ctxKey)] LLM error: \(error.localizedDescription)")
+                self.count {
+                    $0.llmCalls += 1
+                    $0.llmErrors += 1
+                    $0.lastError = error.localizedDescription
+                    $0.lastErrorDate = Date()
+                }
+                self.record(BotActivity(.error, chat: isPrivate ? nil : chatID,
+                                        text: "The model did not answer \(nick): \(error.localizedDescription)"))
             }
         }
     }
@@ -786,11 +1104,13 @@ public final class BotController: NSObject {
     public func setNick(_ nick: String, forUser userID: UInt32, in chatID: UInt32) {
         if channelUsers[chatID] == nil { channelUsers[chatID] = [:] }
         channelUsers[chatID]?[userID] = nick
+        markStatusDirty()
         requestAccount(ofUser: userID)
     }
 
     public func removeUser(_ userID: UInt32, from chatID: UInt32) {
         channelUsers[chatID]?.removeValue(forKey: userID)
+        markStatusDirty()
         // The conversation ends with the presence: the server gives the number to the next comer.
         // (A conversation kept per account has no number in its key and is left alone.)
         contextManager.clearContext(for: "channel-\(chatID)-\(userID)")

@@ -81,19 +81,28 @@ public class AnthropicProvider: LLMProvider {
     /// name nor its instructions. The API also wants turns that alternate, starting with the user.
     static func split(_ messages: [LLMMessage]) -> (system: String?, turns: [[String: Any]]) {
         var system: [String] = []
-        var turns: [(role: String, content: String)] = []
+        var turns: [(role: String, content: String, images: [LLMImage])] = []
         for msg in messages {
             if msg.role == "system" {
                 system.append(msg.content)
             } else if let last = turns.last, last.role == msg.role {
                 turns[turns.count - 1].content += "\n" + msg.content
+                turns[turns.count - 1].images += msg.images
             } else {
-                turns.append((msg.role, msg.content))
+                turns.append((msg.role, msg.content, msg.images))
             }
         }
         while let first = turns.first, first.role != "user" { turns.removeFirst() }
         return (system.isEmpty ? nil : system.joined(separator: "\n\n"),
-                turns.map { ["role": $0.role, "content": $0.content] })
+                turns.map { turn -> [String: Any] in
+                    guard !turn.images.isEmpty else { return ["role": turn.role, "content": turn.content] }
+                    var blocks: [[String: Any]] = turn.images.map {
+                        ["type": "image",
+                         "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
+                    }
+                    blocks.append(["type": "text", "text": turn.content])
+                    return ["role": turn.role, "content": blocks]
+                })
     }
 
     static func parse(_ data: Data) throws -> (text: String?, stopReason: String?, thought: Bool) {

@@ -266,4 +266,72 @@ final class ConversationMemoryTests: XCTestCase {
         let cut = BotController.fit(reply, limit: 80)
         XCTAssertEqual(cut.components(separatedBy: "```").count, 3)
     }
+
+    /// A message that is only a picture or a file reached the model empty.
+    func testAttachmentsAreDescribedToTheModel() throws {
+        let json = #"{"id":"A1","name":"morgan.jpg","media_type":"image/jpeg","size":1000,"sha256":"x","inline_preview":true}"#
+        let image = try JSONDecoder().decode(BotController.Attachment.self, from: Data(json.utf8))
+        let pdf = try JSONDecoder().decode(BotController.Attachment.self, from: Data(
+            #"{"id":"B2","name":"plaquette.pdf","media_type":"application/pdf","size":1800000,"sha256":"x","inline_preview":false}"#.utf8))
+
+        XCTAssertEqual(BotController.describe(text: "bonjour", attachments: [], visible: []), "bonjour")
+        XCTAssertEqual(BotController.describe(text: "", attachments: [image], visible: ["A1"]), "[image attached: morgan.jpg]")
+        XCTAssertTrue(BotController.describe(text: "", attachments: [image], visible: []).contains("cannot see"))
+        let both = BotController.describe(text: "regarde", attachments: [pdf], visible: [])
+        XCTAssertTrue(both.hasPrefix("regarde\n[file attached: plaquette.pdf (application/pdf)"))
+    }
+
+    func testImagesGoToAnthropicAsBlocksAndAreNeverStored() throws {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0])
+        let image = try XCTUnwrap(LLMImage(data: jpeg))
+        XCTAssertEqual(image.mediaType, "image/jpeg")
+        XCTAssertNil(LLMImage(data: Data("%PDF-1.7 not an image".utf8)))
+
+        let request = AnthropicProvider.split([LLMMessage(role: "user", content: "Nark: [image attached: a.jpg]", images: [image])])
+        let blocks = try XCTUnwrap(request.turns.first?["content"] as? [[String: Any]])
+        XCTAssertEqual(blocks.first?["type"] as? String, "image")
+        XCTAssertEqual(blocks.last?["text"] as? String, "Nark: [image attached: a.jpg]")
+
+        let stored = try JSONEncoder().encode(LLMMessage(role: "user", content: "x", images: [image]))
+        XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains("images"))
+    }
+
+    func testOrdersAreTakenOnceAndOldOnesDropped() throws {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent("bot-\(UUID().uuidString).json")
+        let directory = BotControl.directory(forConfigAt: config)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try BotControl.send(BotCommand(.say, chat: 1, text: "un"), forConfigAt: config)
+        try BotControl.send(BotCommand(.leave, chat: 2), forConfigAt: config)
+        let mode = try FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o700)
+        XCTAssertEqual(BotControl.drain(directory), [BotCommand(.say, chat: 1, text: "un"), BotCommand(.leave, chat: 2)])
+        XCTAssertTrue(BotControl.drain(directory).isEmpty)
+
+        try BotControl.send(BotCommand(.say, chat: 1, text: "vieux"), forConfigAt: config)
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -120)],
+                                              ofItemAtPath: directory.appendingPathComponent(name).path)
+        XCTAssertTrue(BotControl.drain(directory).isEmpty)
+    }
+
+    func testActivityIsKeptShortAndPrivate() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("activity-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = BotActivityLog(url: url)
+        for index in 0..<650 { log.record(BotActivity(.say, chat: 1, nick: "Léa", text: "message \(index)")) }
+        let read = BotActivityLog.read(from: url)
+        XCTAssertLessThanOrEqual(read.count, 600)
+        XCTAssertEqual(read.last?.text, "message 649")
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o600)
+    }
+
+    func testTemplatesKnowTheBotAndTheTime() {
+        var config = BotConfig()
+        config.identity.nick = "Bip"
+        let bot = BotController(config: config)
+        let text = bot.triggerEngine.format("{bot} · {nick} · {time}", with: ["nick": "Léa"])
+        XCTAssertTrue(text.hasPrefix("Bip · Léa · "))
+        XCTAssertFalse(text.contains("{time}"))
+    }
 }

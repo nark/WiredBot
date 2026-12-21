@@ -395,6 +395,11 @@ private struct LLMPane: View {
                 NumericField("Timeout", value: $model.config.llm.timeoutSeconds, suffix: "seconds")
                 NumericField("Context max age", value: $model.config.llm.contextMaxAgeSeconds, suffix: "seconds, 0 = no expiry")
                 Toggle("Summarize old context", isOn: $model.config.llm.enableSummarization)
+                Toggle("The model can see images", isOn: $model.config.llm.vision)
+                Text("Images sent in chat or in private are shown to the model (two a message at most, those the server gives a preview of). Leave it off for a model that cannot see: it would refuse the whole request.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             SettingsSection("System prompt") {

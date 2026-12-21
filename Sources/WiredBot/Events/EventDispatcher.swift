@@ -66,6 +66,11 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
         case "wired.message.message":
             bot.chatHandler.handlePrivate(message: message, bot: bot)
 
+        case "wired.attachment.preview":
+            if let id = message.uuid(forField: "wired.attachment.id") {
+                bot.receivePreview(of: id, data: message.data(forField: "wired.attachment.data"))
+            }
+
         case "wired.message.broadcast":
             let body = message.string(forField: "wired.message.broadcast") ?? ""
             let nick = message.string(forField: "wired.user.nick") ?? "someone"
@@ -86,6 +91,19 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
             bot.userHandler.handleUserJoin(message: message, bot: bot, connection: connection)
         case "wired.chat.user_leave":
             bot.userHandler.handleUserLeave(message: message, bot: bot, connection: connection)
+        case "wired.chat.user_list.done":
+            bot.userHandler.handleUserListDone(message: message, bot: bot)
+        case "wired.chat.user_kick":
+            bot.userHandler.handleUserRemoved(message: message, bot: bot, eventType: "user_kicked")
+        case "wired.chat.user_ban":
+            bot.userHandler.handleUserRemoved(message: message, bot: bot, eventType: "user_banned")
+        case "wired.chat.user_disconnect":
+            bot.userHandler.handleUserRemoved(message: message, bot: bot, eventType: "user_disconnected")
+        case "wired.chat.chat_list", "wired.chat.public_chat_created":
+            if let chatID = message.uint32(forField: "wired.chat.id"),
+               let name = message.string(forField: "wired.chat.name") {
+                bot.setChatName(name, for: chatID)
+            }
         case "wired.user.info":
             if let userID = message.uint32(forField: "wired.user.id"),
                let login = message.string(forField: "wired.user.login") {
