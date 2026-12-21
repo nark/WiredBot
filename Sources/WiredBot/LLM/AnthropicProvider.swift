@@ -25,16 +25,7 @@ public class AnthropicProvider: LLMProvider {
         req.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
 
         // Separate system message from conversation turns
-        var systemContent: String?
-        var turns: [[String: Any]] = []
-
-        for msg in messages {
-            if msg.role == "system" {
-                systemContent = msg.content
-            } else {
-                turns.append(["role": msg.role, "content": msg.content])
-            }
-        }
+        let (systemContent, turns) = Self.split(messages)
 
         var body: [String: Any] = [
             "model": config.model,
@@ -82,6 +73,27 @@ public class AnthropicProvider: LLMProvider {
             throw LLMError.httpError(http.statusCode, body)
         }
         return try Self.parse(data)
+    }
+
+    /// The system prompt and the conversation turns of a request. The bot adds several system
+    /// messages (its prompt, then notes such as the recent channel log): all of them are sent, in
+    /// order. Keeping only the last one dropped the prompt itself, so the model knew neither its
+    /// name nor its instructions. The API also wants turns that alternate, starting with the user.
+    static func split(_ messages: [LLMMessage]) -> (system: String?, turns: [[String: Any]]) {
+        var system: [String] = []
+        var turns: [(role: String, content: String)] = []
+        for msg in messages {
+            if msg.role == "system" {
+                system.append(msg.content)
+            } else if let last = turns.last, last.role == msg.role {
+                turns[turns.count - 1].content += "\n" + msg.content
+            } else {
+                turns.append((msg.role, msg.content))
+            }
+        }
+        while let first = turns.first, first.role != "user" { turns.removeFirst() }
+        return (system.isEmpty ? nil : system.joined(separator: "\n\n"),
+                turns.map { ["role": $0.role, "content": $0.content] })
     }
 
     static func parse(_ data: Data) throws -> (text: String?, stopReason: String?, thought: Bool) {

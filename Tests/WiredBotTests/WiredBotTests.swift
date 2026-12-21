@@ -233,4 +233,19 @@ final class ConversationMemoryTests: XCTestCase {
         XCTAssertFalse(cut.dropLast().hasSuffix(" "))
         XCTAssertEqual(String(cut.dropLast()).split(separator: " ").last, "aucune")
     }
+
+    /// Only the last system message reached Claude: the bot's own prompt was lost.
+    func testEverySystemMessageReachesAnthropic() {
+        let request = AnthropicProvider.split([
+            LLMMessage(role: "system", content: "Tu es Bip."),
+            LLMMessage(role: "assistant", content: "Bienvenue !"),
+            LLMMessage(role: "system", content: "Journal du salon."),
+            LLMMessage(role: "user", content: "Léa: bonjour"),
+            LLMMessage(role: "user", content: "Léa: tu es là ?")
+        ])
+        XCTAssertEqual(request.system, "Tu es Bip.\n\nJournal du salon.")
+        XCTAssertEqual(request.turns.count, 1)
+        XCTAssertEqual(request.turns.first?["role"] as? String, "user")
+        XCTAssertEqual(request.turns.first?["content"] as? String, "Léa: bonjour\nLéa: tu es là ?")
+    }
 }
