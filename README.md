@@ -1,13 +1,19 @@
 # WiredBot
 
-A fully configurable chatbot daemon for the **Wired 3** protocol, written in Linux-compatible Swift. The bot leverages LLM backends (Ollama, OpenAI, Anthropic) to respond to messages, react to server events, and execute custom commands.
+A configurable bot for **Wired 3** servers: a daemon for Linux and macOS, and a Mac application to drive it. The bot uses LLM backends (Ollama, OpenAI, Anthropic) to respond to messages, react to server events, and execute custom commands.
 
 - Full POSIX daemon (fork, PID file, SIGTERM/SIGHUP)
 - JSON configuration, reloadable without recompilation
 - Three ready-to-use LLM backends (self-hosted or cloud)
 - Regex triggers with cooldowns, templates and LLM dispatch
-- Per-channel and per-DM conversation context
-- Modular architecture prepared for a macOS SwiftUI wrapper
+- One conversation per person, kept by account when the server allows it
+- A Mac application, **Wired Bot**, that installs the bot, edits its configuration and shows what it hears and says
+
+Documentation: https://wired.read-write.fr/docs/bot/ · Downloads (Mac application, Debian and RPM packages): https://wired.read-write.fr/downloads/
+
+Wired Bot is part of the Wired 3 suite, with the server and library ([WiredSwift](https://github.com/nark/WiredSwift)), the Mac client ([Wired Client](https://github.com/nark/Wired-macOS)) and wire, a terminal client for Linux, the BSDs and macOS (https://github.com/nark/wire3).
+
+> **Upgrading:** the bot is a client: it follows the same rule as Wired Client. Servers up to beta 23 only accept clients of the very same protocol version, so upgrade the server to beta 24 or later before updating the bot.
 
 ---
 
@@ -21,17 +27,18 @@ A fully configurable chatbot daemon for the **Wired 3** protocol, written in Lin
    - [identity](#identity)
    - [llm](#llm)
    - [behavior](#behavior)
+   - [memory](#memory)
    - [triggers](#triggers)
    - [daemon](#daemon)
 5. [LLM Providers](#llm-providers)
    - [Ollama (self-hosted)](#ollama)
-   - [OpenAI-compatible](#openai-compatible-lm-studio-groq-)
+   - [OpenAI-compatible](#openai-compatible-lm-studio-groq)
    - [Anthropic Claude](#anthropic-claude)
 6. [Trigger System](#trigger-system)
 7. [Template Variables](#template-variables)
 8. [Linux Daemon Mode](#linux-daemon-mode)
 9. [Systemd](#systemd)
-10. [macOS SwiftUI Wrapper](#macos-swiftui-wrapper)
+10. [The Mac application](#the-mac-application)
 11. [Troubleshooting](#troubleshooting)
 
 ---
@@ -39,13 +46,13 @@ A fully configurable chatbot daemon for the **Wired 3** protocol, written in Lin
 ## Requirements
 
 **Linux**
-- Swift 5.9+
+- Swift 6.0 (the version the packages are built with)
 - `zlib1g-dev`, `liblz4-dev`
 - For self-hosted LLM: [Ollama](https://ollama.com) or any OpenAI-compatible server
 
 **macOS**
-- Xcode 15+ or Swift 5.9+ command line tools
-- macOS 13+ recommended for stable `async/await`
+- Xcode or the Swift command line tools, with Swift 6.0
+- macOS 13 or later
 
 ---
 
@@ -105,7 +112,7 @@ Examples:
 wiredbot run
 
 # Explicit config, foreground for Docker/debugging
-wiredbot run --config /etc/wiredbot/bot.json --spec /usr/share/wiredbot/wired.xml --foreground
+wiredbot run --config /etc/wiredbot/wiredbot.json --spec /usr/share/wiredbot/wired.xml --foreground
 
 # Verbose mode to diagnose connection issues
 wiredbot run --foreground --verbose
@@ -131,16 +138,17 @@ The configuration is a **JSON** file read at startup. Minimal example:
 
 ```json
 {
-  "server":   { "url": "wired://mybot:password@wired.example.com:4871" },
-  "identity": { "nick": "MyBot" },
+  "server":   { "url": "wired://bip:password@workshop.example.org:4871" },
+  "identity": { "nick": "Bip" },
   "llm":      { "provider": "ollama", "model": "llama3" },
   "behavior": {},
-  "triggers": [],
   "daemon":   { "foreground": true }
 }
 ```
 
-Any missing keys use their default value.
+Any missing keys use their default value. Leave `triggers` out to get the built-in ones; an empty list means none.
+
+The website has the same reference, kept in step with each release: [Configuration](https://wired.read-write.fr/docs/bot/configuration/).
 
 ---
 
@@ -159,17 +167,16 @@ Any missing keys use their default value.
 
 **`wired.xml` auto-detection** — The bot searches in this order:
 
-1. `specPath` value in config
-2. `--spec` command-line flag
-3. Same directory as the binary
-4. `./wired.xml`, `./Resources/wired.xml`
-5. `/etc/wiredbot/wired.xml`
-6. `/usr/share/wiredbot/wired.xml`
-7. `/usr/local/share/wiredbot/wired.xml`
+1. `--spec` on the command line
+2. `specPath` in the configuration
+3. the copy bundled with the bot
+4. beside the binary
+5. `./wired.xml`, `./Resources/wired.xml`
+6. `/etc/wiredbot/wired.xml`, `/usr/share/wiredbot/wired.xml`, `/usr/local/share/wiredbot/wired.xml`
 
 ```json
 "server": {
-  "url": "wired://botaccount:s3cr3t@chat.myserver.com:4871",
+  "url": "wired://bip:s3cr3t@workshop.example.org:4871",
   "channels": [1, 5, 12],
   "reconnectDelay": 15.0,
   "maxReconnectAttempts": 10,
@@ -181,12 +188,18 @@ On macOS, Wired Bot.app can store the server password in Keychain and keep it ou
 
 ```json
 "server": {
-  "url": "wired://botaccount@chat.myserver.com:4871",
+  "url": "wired://bip@workshop.example.org:4871",
   "useKeychainPassword": true,
   "keychainService": "fr.read-write.wiredbot.server",
-  "keychainAccount": "botaccount@chat.myserver.com:4871"
+  "keychainAccount": "bip@workshop.example.org:4871"
 }
 ```
+
+#### Identity of the server
+
+The bot remembers the identity of the server (classical and, when the server has one, post-quantum) in `<config name>.known-servers.json` beside the configuration file, and refuses a server whose identity changes. After a legitimate change, remove the server's lines from that file.
+
+The key exchange is hybrid (P-521 and ML-KEM-768) whenever the server offers it; nothing to configure.
 
 ---
 
@@ -197,21 +210,21 @@ On macOS, Wired Bot.app can store the server password in Keychain and keep it ou
 | `nick` | string | `"WiredBot"` | Bot nickname on the server. |
 | `status` | string | `"Powered by AI"` | Status message visible in the user list. |
 | `icon` | string? | `null` | Base64-encoded icon (same format as Wired). `null` = default icon. |
-| `idleTimeout` | float | `0` | Seconds before going idle. `0` = never. |
+| `identityPreamble` | string? | `null` | Replaces the built-in introduction given to the model. Accepts `{nick}`, `{model}`, `{provider}`, `{status}`, `{server}`. |
 
 ```json
 "identity": {
   "nick": "HAL9000",
   "status": "I'm sorry, I can't do that.",
-  "icon": null,
-  "idleTimeout": 0
+  "icon": null
 }
 ```
 
 To encode an icon in base64:
 
 ```bash
-base64 -w 0 my-icon.png
+base64 -w 0 my-icon.png   # Linux
+base64 -i my-icon.png     # macOS
 ```
 
 ---
@@ -220,12 +233,12 @@ base64 -w 0 my-icon.png
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `provider` | string | `"ollama"` | LLM backend: `"ollama"`, `"openai"`, `"anthropic"` |
+| `provider` | string | `"ollama"` | LLM backend: `"ollama"`, `"openai"`, `"anthropic"`. Other spellings are accepted by the daemon but not by the Mac app. |
 | `endpoint` | string | `"http://localhost:11434"` | API base URL (without `/v1` or `/api`). |
-| `apiKey` | string? | `null` | API key. Required for `openai` and `anthropic`. |
-| `model` | string | `"llama3"` | Model name. Examples: `"llama3"`, `"gpt-4o"`, `"claude-sonnet-4-6"` |
-| `systemPrompt` | string | *(see default)* | System prompt injected at the top of each conversation. Supports `{nick}`, `{server}` variables. |
-| `temperature` | float | `0.7` | Response creativity. `0.0` = deterministic, `1.0` = very creative. |
+| `apiKey` | string? | `null` | API key. Required for `openai` and `anthropic`. Read from this file only. The file is written readable by its owner alone. |
+| `model` | string | `"llama3"` | The name of the model as your provider lists it. |
+| `systemPrompt` | string | *(see default)* | System prompt: your instructions to the model. No values are replaced in it; see `identity.identityPreamble`. |
+| `temperature` | float | `0.7` | Response creativity. `0.0` = deterministic, `1.0` = very creative. Not sent with `anthropic`. |
 | `maxTokens` | int | `512` | Maximum number of tokens in an LLM response. |
 | `contextMessages` | int | `10` | Number of conversation turns remembered per user conversation. |
 | `timeoutSeconds` | float | `30.0` | HTTP request timeout for LLM calls. |
@@ -256,18 +269,20 @@ Controls when and how the bot reacts to events.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `respondToMentions` | bool | `true` | Reply when the bot's nick (or a `mentionKeyword`) is detected in a message. |
+| `respondToMentions` | bool | `true` | Reply when the bot's nick (or a `mentionKeyword`) is detected in a message. The nick is looked for anywhere in the message: choose one that does not appear in ordinary words. |
 | `respondToAll` | bool | `false` | Reply to **all** public messages. Use with caution and a high `rateLimitSeconds`. |
 | `respondToPrivateMessages` | bool | `true` | Reply to private messages (DMs). |
 | `respondToConversation` | bool | `false` | Once a user has started a conversation (by mention or trigger), keep replying to their subsequent messages **without requiring a new mention**, as long as the silence gap is below `threadTimeoutSeconds`. |
+| `respondAfterBotPost` | bool | `false` | After the bot has spoken in a chat, answer anyone there until `threadTimeoutSeconds`. |
 | `respondInUserLanguage` | bool | `true` | Detect the language of each user message and always reply in the same language. The instruction is injected into the system prompt so the LLM handles detection natively. |
 | `rateLimitSeconds` | float | `2.0` | Minimum delay (seconds) between two bot responses. Prevents spam. |
 | `maxResponseLength` | int | `500` | Longest chat message the bot posts (characters). |
 | `maxResponseParts` | int | `3` | A longer reply is posted as up to this many messages, cut between paragraphs or sentences; beyond that it is shortened with `…`. |
 | `ignoreOwnMessages` | bool | `true` | Ignore messages sent by the bot itself (prevents loops). |
-| `ignoredNicks` | [string] | `[]` | List of nicknames that will always be ignored. |
+| `ignoredNicks` | [string] | `[]` | List of nicknames that will always be ignored. Exact spelling, capitals included. |
 | `mentionKeywords` | [string] | `[]` | Additional keywords that count as a bot mention (in addition to the nick). |
 | `threadTimeoutSeconds` | float | `300.0` | Seconds of silence after which the bot considers a new conversation has begun and injects a `--- New conversation after a break ---` separator into the context. `0` = disabled. |
+| `allowMarkdown` | bool | `false` | Let the model use bold, italic and code. Off, it is asked for plain text. |
 | `spontaneousReply` | bool | `false` | Allow the bot to join conversations naturally without being mentioned. The LLM itself decides whether to interject by replying `RESPOND: <msg>` or `SILENT`. |
 | `spontaneousCheckInterval` | int | `5` | Check for an interjection opportunity every N messages in a channel. Lower = more reactive, higher = quieter. |
 | `spontaneousCooldownSeconds` | float | `120.0` | Minimum seconds between two spontaneous replies in the same channel. Prevents the bot from dominating the conversation. |
@@ -293,22 +308,9 @@ Controls when and how the bot reacts to events.
 
 #### Context architecture
 
-Each user in a public channel gets their own isolated conversation context (keyed by stable `userID`, not nick). Two layers coexist:
+Each person has their own conversation with the bot in each chat, and one for private messages. It belongs to their account when the bot may read it (`memory.byAccount`), otherwise to their connection. When it answers in a chat, the model is also given the last lines of the discussion, the topic, who is present and the recent board threads.
 
-```
-┌─────────────────────────────────────────────────────┐
-│  AWARENESS LAYER  (read-only, injected as system)   │
-│  Last 10 messages from everyone in the channel      │
-│  "[Alice] Anyone know a good Swift library?"        │
-│  "[Bob] I use Vapor for networking"                 │
-├─────────────────────────────────────────────────────┤
-│  CONVERSATION LAYER  (per user, bot↔user only)      │
-│  The actual dialogue between this user and the bot  │
-│  Keyed: "channel-<chatID>-<userID>"                 │
-└─────────────────────────────────────────────────────┘
-```
-
-This means Alice asking about Python and Bob asking about the weather don't pollute each other's context — but the bot still knows what's happening in the channel.
+This means Léa asking about Python and Marc asking about the weather don't pollute each other's context — but the bot still knows what's happening in the chat.
 
 **Thread timeout:** after `threadTimeoutSeconds` of silence from a user, the bot injects a separator marker so the LLM understands the previous topic is closed.
 
@@ -320,7 +322,7 @@ This means Alice asking about Python and Bob asking about the weather don't poll
 
 When `spontaneousReply` is enabled, the bot silently accumulates every public message in a rolling buffer (up to 20 messages). Every `spontaneousCheckInterval` messages — and only if `spontaneousCooldownSeconds` have elapsed since the last spontaneous reply — the bot sends the recent chat log to the LLM with this meta-prompt:
 
-> *"You are WiredBot, observing a public chat. Reply with RESPOND: \<your message\> or SILENT."*
+> *"You are \<the bot's nick\>, observing a public chat. Reply with RESPOND: \<your message\> or SILENT."*
 
 The LLM decides entirely on its own whether to join the conversation. No keyword, no trigger, no mention required. If the LLM replies `SILENT`, nothing is sent. This mechanism runs in addition to (not instead of) mentions and explicit triggers.
 
@@ -342,37 +344,89 @@ Whose conversation a context belongs to, and whether it outlives the bot.
 | `persist` | bool | `false` | Write the conversations kept per account to `<config name>.conversations.json` beside the configuration file, so they survive a restart of the bot. |
 | `retentionDays` | number | `30` | Messages older than this are deleted from the file. For conversations kept on disk it replaces `llm.contextMaxAgeSeconds`. |
 | `forgetCommand` | string | `"!forget"` | Sent alone, in chat or in private, it deletes the sender's conversations with the bot, in memory and on disk. Empty disables it. |
-| `forgetReply` | string | | The bot's answer to that command. |
+| `forgetReply` | string | `"Done, I have forgotten our conversations."` | The bot's answer to that command. |
 
 With `persist` on, the file holds what people told the bot, private messages included. It is readable by the bot's system account only (mode 0600). Tell your users the bot remembers, and how to make it forget.
 
 A conversation tied to a connection is dropped when the user leaves and when the bot reconnects: the server gives connection numbers again to the next comers.
 
+---
+
 ### `triggers`
 
-Array of custom triggers. Each trigger is a JSON object.
+Array of triggers. Each trigger is a JSON object. When the key is absent, the built-in triggers listed below apply.
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `name` | string | yes | Unique identifier (used for logs and cooldowns). |
-| `pattern` | string | yes | Regular expression (POSIX extended) tested against the message text. |
+| `pattern` | string | yes | Regular expression (ICU syntax, as `NSRegularExpression`), looked for anywhere in the text. |
 | `eventTypes` | [string] | no | Activating event types. Default: `["chat", "private"]`. |
 | `isEnabled` | bool | no | Whether this trigger can fire. Default: `true`. |
-| `response` | string? | no | Static response. Takes priority over `useLLM`. Supports `{variable}` templates. |
-| `useLLM` | bool | no | If `true` and `response` is absent, sends the input to the LLM. Default: `false`. |
+| `response` | string? | no | Fixed text, used when `useLLM` is false. Supports `{variable}` templates. |
+| `useLLM` | bool | no | Ask the model; `response` is then ignored. Default: `false`. |
 | `llmPromptPrefix` | string? | no | Text prepended to user input before sending to the LLM. |
 | `caseSensitive` | bool | no | Is the regex case-sensitive? Default: `false`. |
-| `cooldownSeconds` | float | no | Delay between two firings of the same trigger **per user**. `0` = no cooldown. |
+| `cooldownSeconds` | float | no | Delay between two firings of the same trigger. For commands, the cooldown is per person. For announcements it is per chat, per file or per thread, and board announcements share one. `0` = no cooldown. |
 
-Supported event types: `"chat"`, `"private"`, `"user_join"`, `"user_leave"`, `"user_status_changed"`, `"user_nick_changed"`, `"broadcast"`, `"file_uploaded"`, `"thread_added"`, `"thread_changed"`, `"board_reaction_added"`, and `"all"`.
+Supported event types:
+
+| Event type | When |
+|------------|------|
+| `chat` | Somebody says something in a chat |
+| `private` | Somebody writes to the bot in private |
+| `user_join` | Somebody enters a chat |
+| `user_leave` | Somebody leaves a chat |
+| `user_nick_changed` | Somebody changes nick |
+| `user_status_changed` | Somebody changes status; it also fires on a change of icon or nick |
+| `user_kicked` | Somebody is put out of a chat |
+| `user_banned` | Somebody is banned |
+| `user_disconnected` | Somebody is disconnected by an administrator |
+| `bot_joined` | The bot has entered a chat |
+| `topic_changed` | The topic of a chat changes |
+| `broadcast` | An administrator broadcasts a message |
+| `file_uploaded` | An upload finishes |
+| `thread_added` | A thread is created on a board |
+| `thread_changed` | A reply is added to a thread |
+| `board_reaction_added` | Somebody reacts to a post |
+| `all` | Any of the above |
+
+More: [Triggers](https://wired.read-write.fr/docs/bot/triggers/).
 
 `file_uploaded` relies on the server's event stream: the bot's account needs the *view events* privilege, otherwise uploads are not announced. Only finished uploads are read from that stream.
 
-The bot remembers the identity of the server (classical and, when the server has one, post-quantum) in `<config name>.known-servers.json` beside the configuration file, and refuses a server whose identity changes. After a legitimate change, remove the server's lines from that file.
-
 Legacy behavior keys (`greetOnJoin`, `greetMessage`, `farewellOnLeave`, `farewellMessage`, `announceFileUploads`, `announceFileMessage`) are still read and migrated into triggers when an old config is loaded. Newly saved configs use triggers.
 
-**Priority order:** Triggers are tested in array order. The **first match** wins for each event type. If no chat trigger matches, the bot checks for a mention before calling the LLM.
+**Priority order:** Triggers are tested in array order. The **first match** wins for each event type. If no chat trigger matches, the bot checks for a mention before calling the LLM. Two triggers on the same event with the pattern `.*`: only the first ever fires.
+
+**Built-in triggers:**
+
+| Name | When | Then | On at first |
+|------|------|------|-------------|
+| `ping` | `!ping` | Pong! | Yes |
+| `help` | `!help` | The list of commands | Yes |
+| `about` | `!about` | I am {bot}, a WiredBot on {server}, running {model}. | Yes |
+| `time` | `!time` | It is {time}, {date}. | Yes |
+| `users` | `!users` (chat only) | {users} here: {userList} | Yes |
+| `ask` | `!ask` and a question | The model answers | Yes |
+| `tldr` | `!tldr` and a text (chat only) | The model summarizes it in one sentence | Yes |
+| `greet-on-join` | Somebody joins | Welcome, {nick}! | Yes |
+| `farewell-on-leave` | Somebody leaves | Goodbye, {nick}! | No |
+| `nick-changed` | Nick changed | {oldNick} is now known as {nick}. | No |
+| `user-kicked` | User kicked | {nick} was kicked by {by}. {reason} | No |
+| `user-banned` | User banned | {nick} was banned. {reason} | No |
+| `user-disconnected` | User disconnected | {nick} was disconnected. {reason} | No |
+| `hello-on-connect` | The bot joins a chat | {bot} is online. Type !help to see what I can do. | No |
+| `topic-changed` | Topic changed | {nick} changed the topic: {topic} | No |
+| `broadcast-relay` | Broadcast | Broadcast from {nick}: {body} | No |
+| `announce-file-upload` | File uploaded | {nick} uploaded: {filename} | No |
+| `board-thread-announce` | Board thread | New thread by {nick}: "{subject}" [{board}] | Yes |
+| `board-reply-announce` | Board reply | New reply by {nick} in "{subject}" [{board}] | Yes |
+| `board-reply-summary` | Board reply | The model summarizes the post in one sentence | No |
+| `board-reaction` | Board reaction | {nick} reacted {emoji} to "{subject}" | No |
+
+`board-reply-summary` listens to the same event as `board-reply-announce`, which comes first: to get summaries, switch `board-reply-announce` off as well.
+
+Examples of your own:
 
 ```json
 "triggers": [
@@ -425,8 +479,8 @@ Legacy behavior keys (`greetOnJoin`, `greetMessage`, `farewellOnLeave`, `farewel
 |-----|------|---------|-------------|
 | `foreground` | bool | `false` | Do not fork into the background. Useful for Docker, systemd with `Type=simple`, or debugging. |
 | `pidFile` | string | `"/tmp/wiredbot.pid"` | Path of the PID file written at startup and removed at shutdown. |
-| `logFile` | string? | `null` | Log file path. `null` = stdout only. |
-| `logLevel` | string | `"INFO"` | Log level: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`. |
+| `logFile` | string? | `null` | Log file path. `null`: standard output. Set: the file only. |
+| `logLevel` | string | `"INFO"` | Log level: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`. `"VERBOSE"` is accepted and treated as `"DEBUG"`. `DEBUG` writes every message the bot reads, private ones included. |
 
 ```json
 "daemon": {
@@ -526,17 +580,14 @@ This provider works with **any server exposing the `/v1/chat/completions` API**:
 "llm": {
   "provider": "anthropic",
   "apiKey": "sk-ant-...",
-  "model": "claude-sonnet-4-6",
+  "model": "<model name>",
   "maxTokens": 1024
 }
 ```
 
 > The `endpoint` field is ignored for Anthropic (the URL is fixed: `https://api.anthropic.com/v1/messages`).
 
-Available models:
-- `claude-opus-4-6` — Most powerful
-- `claude-sonnet-4-6` — Best speed/quality balance (recommended)
-- `claude-haiku-4-5-20251001` — Fastest and most economical
+`model` is the name of the model as your provider lists it.
 
 ---
 
@@ -564,7 +615,7 @@ For each received message:
 
 ### Regular Expressions
 
-Patterns use **POSIX extended** syntax (NSRegularExpression).
+Patterns use the **ICU** syntax of `NSRegularExpression`, and are looked for anywhere in the text.
 By default patterns are **case-insensitive** (`caseSensitive: false`).
 
 Useful anchors:
@@ -585,7 +636,7 @@ Examples:
 
 ### Cooldowns
 
-Cooldowns apply **per user** (not globally). If `cooldownSeconds: 10` is set on a `!joke` trigger, each user can fire that trigger at most once every 10 seconds, but multiple different users can fire it simultaneously.
+For commands (chat and private triggers), the cooldown is **per person**: if `cooldownSeconds: 10` is set on a `!joke` trigger, each user can fire that trigger at most once every 10 seconds, but multiple different users can fire it simultaneously. For announcements it is per chat, per file or per thread, and board announcements share one.
 
 ### LLM Dispatch with Prefix
 
@@ -601,23 +652,36 @@ Cooldowns apply **per user** (not globally). If `cooldownSeconds: 10` is set on 
 ```
 
 If the user sends `!summarize Lorem ipsum dolor sit amet...`, the LLM receives:
-`"Summarize this text in one sentence: Lorem ipsum dolor sit amet..."`
+`"Summarize this text in one sentence: !summarize Lorem ipsum dolor sit amet..."`
+
+The command word is part of what the model receives.
 
 ---
 
 ## Template Variables
 
-`{variable}` templates are available in trigger `response` and `llmPromptPrefix` values.
+`{variable}` templates are available in trigger `response` values, and in `llmPromptPrefix` for event triggers (not for chat and private messages).
 
 | Variable | Available in | Description |
 |----------|-------------|-------------|
 | `{nick}` | all | Nickname of the user involved |
+| `{bot}` | all | The bot's nick |
+| `{server}` | all | Name of the server |
+| `{model}` | all | The configured model |
+| `{time}` | all | Current time |
+| `{date}` | all | Current date |
+| `{users}` | events in a chat | How many people are in the chat |
+| `{userList}` | events in a chat | Their nicks |
 | `{input}` | chat, private, broadcast | Original message text that triggered the trigger |
 | `{body}` | broadcast | Broadcast body |
 | `{chatID}` | chat, private, user events | Numeric channel ID |
 | `{userID}` | user events, broadcast | Numeric user ID when available |
 | `{oldNick}` | user nick/status events | Previous nickname when available |
 | `{status}` | user status events | Updated status text |
+| `{by}` | `user_kicked` | Who kicked the user |
+| `{reason}` | `user_kicked`, `user_banned`, `user_disconnected` | The reason given |
+| `{chat}` | `bot_joined` | Name of the chat |
+| `{topic}` | `topic_changed` | The new topic |
 | `{subject}` | board events | Subject of the thread |
 | `{board}` | board events | Board name |
 | `{text}` | `thread_changed` | Board post body |
@@ -637,7 +701,10 @@ In daemon mode (default when `foreground: false`), the process:
 1. Performs a double `fork()` to detach from the terminal
 2. Creates a new session (`setsid`)
 3. Redirects stdin/stdout/stderr to `/dev/null`
-4. Writes its PID to `pidFile`
+4. Changes its folder to `/`: always give the configuration as a full path.
+5. Writes its PID to `pidFile`
+
+Forking is Linux only. On macOS the bot always runs in the foreground.
 
 **Supported signals:**
 
@@ -648,7 +715,7 @@ In daemon mode (default when `foreground: false`), the process:
 | `SIGHUP` | Reload JSON configuration without disconnecting. Server URL and spec path changes are saved but require a reconnect. |
 
 ```bash
-# Clean shutdown
+# Clean shutdown (the path is the one set in daemon.pidFile)
 kill $(cat /tmp/wiredbot.pid)
 
 # Signal a reload
@@ -661,16 +728,16 @@ Wired Bot.app sends `SIGHUP` automatically after saving configuration while the 
 
 ## Systemd
 
-A sample unit file is provided in `Examples/wiredbot.service`.
+The Debian and RPM packages install the program, a `wiredbot` system user, the unit and a first configuration in `/etc/wiredbot/wiredbot.json`. They do not start the bot: edit the configuration, then run `sudo systemctl enable --now wiredbot`. See [Running on Linux](https://wired.read-write.fr/docs/bot/linux/).
 
-Installation:
+To install by hand from a source build, a sample unit file is provided in `Examples/wiredbot.service`:
 
 ```bash
 # Create a dedicated system user
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin wiredbot
 
 # Create required directories
-sudo mkdir -p /etc/wiredbot /var/log/wiredbot /var/run/wiredbot
+sudo mkdir -p /etc/wiredbot /usr/share/wiredbot /var/log/wiredbot /var/run/wiredbot
 sudo chown wiredbot:wiredbot /var/log/wiredbot /var/run/wiredbot
 
 # Copy files
@@ -689,50 +756,22 @@ sudo systemctl enable --now wiredbot
 
 # Check status
 sudo systemctl status wiredbot
-sudo journalctl -u wiredbot -f
+
+# Follow the bot's log (the file set in daemon.logFile)
+sudo tail -f /var/log/wiredbot/wiredbot.log
 ```
 
 For systemd, use `Type=forking` with daemon mode enabled, or `Type=simple` with `foreground: true` in the config (and remove `PIDFile` from the unit).
 
+With `Type=forking`, `daemon.pidFile` must be the path that `PIDFile` names in the unit, and the bot's log goes to `daemon.logFile` only: `journalctl -u wiredbot` then shows systemd's own lines. The unit hides `/tmp` from the service (`PrivateTmp`), so set both paths outside `/tmp`. With `Type=simple`, `foreground: true` and no `logFile`, the log goes to the journal.
+
 ---
 
-## macOS SwiftUI Wrapper
+## The Mac application
 
-`BotController` is designed to be easily observable from SwiftUI:
+Wired Bot is a menu bar application. It installs the daemon as a service of your account, edits the configuration in a window (Server, Identity, Model, Behavior, Memory, Triggers), shows the bot's activity live and lets you speak in its place. Build it with `Scripts/build-wired-bot-app.sh release`.
 
-```swift
-import SwiftUI
-import WiredSwift
-
-// Observable wrapper
-class BotViewModel: ObservableObject {
-    @Published var isConnected: Bool = false
-    @Published var lastMessage: String = ""
-
-    let controller: BotController
-
-    init(config: BotConfig) {
-        self.controller = BotController(config: config)
-    }
-}
-
-struct ContentView: View {
-    @StateObject private var vm = BotViewModel(config: loadConfig())
-
-    var body: some View {
-        VStack {
-            Text(vm.isConnected ? "Connected" : "Disconnected")
-            Button("Start") {
-                Task.detached {
-                    try? vm.controller.start(specPath: specPath)
-                }
-            }
-        }
-    }
-}
-```
-
-All state mutations in `BotController` happen on the main queue (`ConnectionDelegate` callbacks are dispatched there by WiredSwift), making them compatible with `@Published` without additional `DispatchQueue.main.async`.
+Documentation: https://wired.read-write.fr/docs/bot/mac-app/
 
 ---
 
@@ -747,6 +786,7 @@ Also check `server.specPath` in the config.
 **Connection refused**
 - Check the URL (`wired://login:password@host:port`)
 - The account must exist on the server and have connection privileges
+- For one conversation per account the bot's account needs *get user info*; to announce uploads it needs *view events*
 - Port 4871 must be open (firewall, NAT)
 
 **LLM not responding**
@@ -763,9 +803,11 @@ Also check `server.specPath` in the config.
 
 **Logs**
 ```bash
-# Watch logs in real time (daemon mode)
-tail -f /tmp/wiredbot.log
+# Watch logs in real time (daemon mode; the file set in daemon.logFile)
+tail -f /var/log/wiredbot/wiredbot.log
 
 # DEBUG level to see everything
 wiredbot run --foreground --verbose
 ```
+
+A refused server identity, the Keychain and the Mac application are covered in [Troubleshooting](https://wired.read-write.fr/docs/bot/troubleshooting/).
