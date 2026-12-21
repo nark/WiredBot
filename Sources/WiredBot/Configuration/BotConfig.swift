@@ -386,50 +386,99 @@ public struct TriggerConfig: Codable, Equatable {
     /// Per-user cooldown in seconds (0 = no cooldown)
     public var cooldownSeconds: Double     = 0
 
-    // Default triggers bundled with a fresh config
+    // Default triggers bundled with a fresh config. Those that speak without being asked are
+    // off: a new bot is quiet until its operator decides otherwise.
     public static var defaults: [TriggerConfig] = [
+        // ── Commands ───────────────────────────────────────────────────────────
         TriggerConfig(name: "ping", pattern: "^!ping$", eventTypes: ["chat", "private"],
                       response: "Pong!", useLLM: false, cooldownSeconds: 0),
         TriggerConfig(name: "help", pattern: "^!help", eventTypes: ["chat", "private"],
-                      response: "Commands: !ping, !help, !ask <question> | Mention me for AI chat!",
+                      response: "Commands: !ping, !help, !about, !time, !users, !ask <question>, !tldr <text> | Mention me for AI chat!",
                       useLLM: false, cooldownSeconds: 5),
+        TriggerConfig(name: "about", pattern: "^!about$", eventTypes: ["chat", "private"],
+                      response: "I am {bot}, a WiredBot on {server}, running {model}.", cooldownSeconds: 5),
+        TriggerConfig(name: "time", pattern: "^!time$", eventTypes: ["chat", "private"],
+                      response: "It is {time}, {date}.", cooldownSeconds: 5),
+        TriggerConfig(name: "users", pattern: "^!users$", eventTypes: ["chat"],
+                      response: "{users} here: {userList}", cooldownSeconds: 10),
         TriggerConfig(name: "ask", pattern: "^!ask (.+)", eventTypes: ["chat", "private"],
                       useLLM: true, cooldownSeconds: 2),
         TriggerConfig(name: "tldr", pattern: "^!tldr (.+)", eventTypes: ["chat"],
                       useLLM: true, llmPromptPrefix: "Summarize this in one sentence: ",
                       cooldownSeconds: 5),
+
+        // ── People ─────────────────────────────────────────────────────────────
         TriggerConfig(name: "greet-on-join", pattern: ".*", eventTypes: ["user_join"],
                       response: "Welcome, {nick}!", cooldownSeconds: 0),
         TriggerConfig(name: "farewell-on-leave", pattern: ".*", eventTypes: ["user_leave"],
                       response: "Goodbye, {nick}!", isEnabled: false, cooldownSeconds: 0),
+        TriggerConfig(name: "nick-changed", pattern: ".*", eventTypes: ["user_nick_changed"],
+                      response: "{oldNick} is now known as {nick}.", isEnabled: false, cooldownSeconds: 30),
+        TriggerConfig(name: "user-kicked", pattern: ".*", eventTypes: ["user_kicked"],
+                      response: "{nick} was kicked by {by}. {reason}", isEnabled: false),
+        TriggerConfig(name: "user-banned", pattern: ".*", eventTypes: ["user_banned"],
+                      response: "{nick} was banned. {reason}", isEnabled: false),
+        TriggerConfig(name: "user-disconnected", pattern: ".*", eventTypes: ["user_disconnected"],
+                      response: "{nick} was disconnected. {reason}", isEnabled: false),
+
+        // ── Chat ───────────────────────────────────────────────────────────────
+        TriggerConfig(name: "hello-on-connect", pattern: ".*", eventTypes: ["bot_joined"],
+                      response: "{bot} is online. Type !help to see what I can do.", isEnabled: false,
+                      cooldownSeconds: 600),
+        TriggerConfig(name: "topic-changed", pattern: ".*", eventTypes: ["topic_changed"],
+                      response: "{nick} changed the topic: {topic}", isEnabled: false, cooldownSeconds: 10),
+        TriggerConfig(name: "broadcast-relay", pattern: ".*", eventTypes: ["broadcast"],
+                      response: "Broadcast from {nick}: {body}", isEnabled: false),
+
+        // ── Files ──────────────────────────────────────────────────────────────
         TriggerConfig(name: "announce-file-upload", pattern: ".*", eventTypes: ["file_uploaded"],
                       response: "{nick} uploaded: {filename}", isEnabled: false, cooldownSeconds: 0),
 
-        // ── Board triggers ─────────────────────────────────────────────────────
-        // thread_added  : a new thread was created
-        //   variables   : {nick}, {subject}, {board}
-        // thread_changed: a reply was appended to an existing thread
-        //   variables   : {nick}, {subject}, {board}, {text}
-        //
-        // Announce new threads in all configured channels:
+        // ── Boards ─────────────────────────────────────────────────────────────
+        // thread_added: {nick}, {subject}, {board}; thread_changed adds {text} (the reply).
         TriggerConfig(name: "board-thread-announce", pattern: ".*",
                       eventTypes: ["thread_added"],
                       response: "New thread by {nick}: \"{subject}\" [{board}]",
                       cooldownSeconds: 0),
-
-        // Announce new replies in all configured channels:
         TriggerConfig(name: "board-reply-announce", pattern: ".*",
                       eventTypes: ["thread_changed"],
                       response: "New reply by {nick} in \"{subject}\" [{board}]",
-                      cooldownSeconds: 0)
+                      cooldownSeconds: 0),
+        TriggerConfig(name: "board-reply-summary", pattern: ".*",
+                      eventTypes: ["thread_changed"],
+                      isEnabled: false, useLLM: true,
+                      llmPromptPrefix: "Summarise this board post by {nick} in one sentence: ",
+                      cooldownSeconds: 30),
+        TriggerConfig(name: "board-reaction", pattern: ".*", eventTypes: ["board_reaction_added"],
+                      response: "{nick} reacted {emoji} to \"{subject}\"", isEnabled: false, cooldownSeconds: 30)
+    ]
 
-        // Example — forward reply body to the LLM and summarise it:
-        // (disabled by default; uncomment to enable)
-        // TriggerConfig(name: "board-reply-summary", pattern: ".*",
-        //               eventTypes: ["thread_changed"],
-        //               useLLM: true,
-        //               llmPromptPrefix: "Summarise this board post in one sentence: ",
-        //               cooldownSeconds: 30),
+    /// The default triggers a list lacks, by name: what an older configuration can be offered.
+    public static func missingDefaults(in triggers: [TriggerConfig]) -> [TriggerConfig] {
+        let names = Set(triggers.map(\.name))
+        return defaults.filter { !names.contains($0.name) }
+    }
+
+    /// Every event a trigger can listen to, with the values its template can use besides the
+    /// built-in ones ({bot}, {server}, {model}, {time}, {date}).
+    public static let eventTypes: [(id: String, title: String, detail: String, variables: [String])] = [
+        ("chat", "Chat messages", "Somebody says something in a chat", ["nick", "input", "users", "userList"]),
+        ("private", "Private messages", "Somebody writes to the bot in private", ["nick", "input"]),
+        ("user_join", "User joined", "Somebody enters a chat", ["nick", "users", "userList"]),
+        ("user_leave", "User left", "Somebody leaves a chat", ["nick", "users"]),
+        ("user_nick_changed", "Nick changed", "Somebody changes nick", ["nick", "oldNick", "status"]),
+        ("user_status_changed", "Status changed", "Somebody changes status", ["nick", "status"]),
+        ("user_kicked", "User kicked", "Somebody is put out of a chat", ["nick", "by", "reason"]),
+        ("user_banned", "User banned", "Somebody is banned", ["nick", "reason"]),
+        ("user_disconnected", "User disconnected", "Somebody is disconnected by an administrator", ["nick", "reason"]),
+        ("bot_joined", "Bot joined a chat", "The bot has entered a chat", ["chat", "users", "userList"]),
+        ("topic_changed", "Topic changed", "The topic of a chat changes", ["nick", "topic"]),
+        ("broadcast", "Broadcast", "An administrator broadcasts a message", ["nick", "body"]),
+        ("file_uploaded", "File uploaded", "An upload finishes (needs the “view events” privilege)", ["nick", "filename", "path"]),
+        ("thread_added", "Board thread", "A thread is created on a board", ["nick", "subject", "board"]),
+        ("thread_changed", "Board reply", "A reply is added to a thread", ["nick", "subject", "board", "text"]),
+        ("board_reaction_added", "Board reaction", "Somebody reacts to a post", ["nick", "emoji", "count", "subject", "board"]),
+        ("all", "All events", "Any of the above", ["nick"])
     ]
 
     // Memberwise init for static defaults

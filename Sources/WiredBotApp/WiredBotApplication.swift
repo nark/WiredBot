@@ -16,7 +16,15 @@ struct WiredBotApplication: App {
             object: nil,
             queue: .main
         ) { _ in
+            // Asked for a pane on the command line: come to the front, so that its window opens.
+            if UserDefaults.standard.string(forKey: "pane") != nil {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            }
             Task { @MainActor in
+                if let folder = Snapshots.folder {
+                    await Snapshots.write(model: model, to: folder)
+                    exit(0)
+                }
                 await model.refreshAll()
             }
         }

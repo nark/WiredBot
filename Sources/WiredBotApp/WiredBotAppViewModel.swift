@@ -74,6 +74,52 @@ final class WiredBotAppViewModel: ObservableObject {
     @Published var showError = false
     @Published var errorMessage = ""
     @Published private(set) var hasUnsavedChanges = false
+    /// What the running bot lately saw and did, oldest first.
+    @Published var activity: [BotActivity] = []
+    private var liveTimer: Timer?
+    private var activityStamp: Date?
+
+    /// A bot runs on this configuration, whoever started it.
+    var isBotAlive: Bool { liveStatus != nil }
+    var isConnected: Bool { liveStatus?.state == .connected }
+    var chats: [BotStatus.Chat] { liveStatus?.chats ?? [] }
+
+    /// Reads what the running bot publishes. Cheap (two small files), so done often.
+    func refreshLive() {
+        let status = BotStatus.read(from: BotStatus.fileURL(forConfigAt: configURL))
+        if status != liveStatus { liveStatus = status }
+        guard status != nil else {
+            if !activity.isEmpty { activity = [] }
+            activityStamp = nil
+            return
+        }
+        let url = BotActivityLog.fileURL(forConfigAt: configURL)
+        let stamp = (try? fileManager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        guard stamp != activityStamp else { return }
+        activityStamp = stamp
+        activity = BotActivityLog.read(from: url)
+    }
+
+    /// Leaves an order for the running bot.
+    func send(_ command: BotCommand) {
+        do {
+            try BotControl.send(command, forConfigAt: configURL)
+        } catch {
+            publish(error)
+        }
+    }
+
+    /// Whether the bot joins this chat every time it connects (a setting, saved with the rest).
+    func joinsAtStart(_ chatID: UInt32) -> Bool { config.server.channels.contains(chatID) }
+
+    func toggleJoinAtStart(_ chatID: UInt32) {
+        if let index = config.server.channels.firstIndex(of: chatID) {
+            config.server.channels.remove(at: index)
+        } else {
+            config.server.channels.append(chatID)
+            config.server.channels.sort()
+        }
+    }
 
     @AppStorage("wiredbot.launchAtLogin") var launchAtLogin = true
 
@@ -213,6 +259,9 @@ final class WiredBotAppViewModel: ObservableObject {
 
     func startPolling() {
         guard pollTimer == nil else { return }
+        liveTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshLive() }
+        }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.refreshState()
@@ -224,6 +273,8 @@ final class WiredBotAppViewModel: ObservableObject {
     func stopPolling() {
         pollTimer?.invalidate()
         pollTimer = nil
+        liveTimer?.invalidate()
+        liveTimer = nil
     }
 
     func refreshAll() async {

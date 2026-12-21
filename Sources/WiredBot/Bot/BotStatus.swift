@@ -100,5 +100,7 @@ public struct BotStatus: Codable, Equatable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(self) else { return }
         try? data.write(to: url, options: .atomic)
+        // It names who is in the chats: for the owner only.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

@@ -2,310 +2,7 @@ import AppKit
 import SwiftUI
 import WiredBotCore
 
-struct WiredBotConfigurationView: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-    @State private var selectedPane: BotSettingsPane = .dashboard
-    @State private var pendingPane: BotSettingsPane?
-    @State private var showReloadConfirmation = false
-    @State private var showSidebarDiscardConfirmation = false
-
-    var body: some View {
-        NavigationSplitView {
-            List(BotSettingsPane.allCases, selection: sidebarSelection) { pane in
-                Label(pane.title, systemImage: pane.symbolName)
-                    .tag(pane)
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 240)
-        } detail: {
-            ScrollView {
-                detailView
-                    .frame(maxWidth: 880, alignment: .topLeading)
-                    .padding(24)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .navigationTitle("Wired Bot")
-        .toolbar {
-            ToolbarItemGroup {
-                Button {
-                    showReloadConfirmation = true
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Refresh")
-
-                Button {
-                    model.saveConfigFromUI()
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .help("Save configuration")
-            }
-        }
-        .alert("Wired Bot", isPresented: $model.showError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.errorMessage)
-        }
-        .alert("Reload Configuration", isPresented: $showReloadConfirmation) {
-            Button("Reload", role: .destructive) {
-                Task { await model.discardUnsavedChanges() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Are you sure you want to reload the configuration? Unsaved changes will be lost.")
-        }
-        .alert("Unsaved Changes", isPresented: $showSidebarDiscardConfirmation) {
-            Button("Save") {
-                guard let pendingPane else { return }
-                if model.saveForPendingAction() {
-                    selectedPane = pendingPane
-                    self.pendingPane = nil
-                }
-            }
-            Button("Discard", role: .destructive) {
-                guard let pendingPane else { return }
-                Task {
-                    await model.discardUnsavedChanges()
-                    selectedPane = pendingPane
-                    self.pendingPane = nil
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                pendingPane = nil
-            }
-        } message: {
-            Text("You have unsaved changes. Unsaved changes will be lost.")
-        }
-        .onChange(of: model.config) { _ in
-            model.updateUnsavedChanges()
-        }
-        .onChange(of: model.serverPassword) { _ in
-            model.updateUnsavedChanges()
-        }
-        .background(WindowCloseGuard(model: model))
-    }
-
-    private var sidebarSelection: Binding<BotSettingsPane?> {
-        Binding(
-            get: { selectedPane },
-            set: { newValue in
-                guard let newValue, newValue != selectedPane else { return }
-                if model.hasUnsavedChanges {
-                    pendingPane = newValue
-                    showSidebarDiscardConfirmation = true
-                } else {
-                    selectedPane = newValue
-                }
-            }
-        )
-    }
-
-    @ViewBuilder
-    private var detailView: some View {
-        switch selectedPane {
-        case .dashboard:
-            DashboardPane()
-        case .server:
-            ServerPane()
-        case .identity:
-            IdentityPane()
-        case .llm:
-            LLMPane()
-        case .behavior:
-            BehaviorPane()
-        case .memory:
-            MemoryPane()
-        case .triggers:
-            TriggersPane()
-        case .daemon:
-            DaemonPane()
-        case .logs:
-            LogsPane()
-        }
-    }
-}
-
-private enum BotSettingsPane: String, CaseIterable, Identifiable {
-    case dashboard
-    case server
-    case identity
-    case llm
-    case behavior
-    case memory
-    case triggers
-    case daemon
-    case logs
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .dashboard: return "Dashboard"
-        case .server: return "Server"
-        case .identity: return "Identity"
-        case .llm: return "LLM"
-        case .behavior: return "Behavior"
-        case .memory: return "Memory"
-        case .triggers: return "Triggers"
-        case .daemon: return "Daemon"
-        case .logs: return "Logs"
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .dashboard: return "rectangle.3.group.bubble"
-        case .server: return "network"
-        case .identity: return "person.text.rectangle"
-        case .llm: return "brain.head.profile"
-        case .behavior: return "switch.2"
-        case .memory: return "memorychip"
-        case .triggers: return "bolt.badge.clock"
-        case .daemon: return "gearshape.2"
-        case .logs: return "doc.text"
-        }
-    }
-}
-
-private struct DashboardPane: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Header(title: "Wired Bot", subtitle: model.statusMessage)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
-                StatusCard(title: "Bot status", value: model.botStatusTitle, symbolName: model.menuBarSymbolName, color: model.botStatusColor)
-                StatusCard(title: "Connection", value: model.connectionTitle, symbolName: "point.3.connected.trianglepath.dotted", color: model.connectionColor)
-                StatusCard(title: "LLM model", value: model.modelTitle, symbolName: "brain.head.profile", color: .purple)
-                StatusCard(title: "Provider", value: "\(model.providerTitle) · \(model.providerStatus.title)", symbolName: "network", color: model.providerStatus.color)
-                StatusCard(title: "Config", value: model.configURL.path, symbolName: "doc.badge.gearshape", color: .blue)
-            }
-
-            SettingsSection("Execution") {
-                HStack(spacing: 10) {
-                    Button(model.installState == .running ? "Stop" : "Start") {
-                        Task {
-                            if model.installState == .running {
-                                await model.stopBotFromUI()
-                            } else {
-                                await model.startBot()
-                            }
-                        }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isRunningOutsideApp)
-                    .help(model.isRunningOutsideApp
-                          ? "A bot already runs on this configuration (process \(model.liveStatus?.pid ?? 0)), started outside this application."
-                          : "")
-
-                    Button("Restart") {
-                        Task { await model.restartBot() }
-                    }
-                    .disabled(model.installState != .running)
-
-                    Button("Install") {
-                        Task { await model.installBot() }
-                    }
-                    .disabled(model.installState != .uninstalled || model.isBusy)
-
-                    Button("Uninstall") {
-                        Task { await model.uninstallBot() }
-                    }
-                    .disabled(model.installState == .running || model.installState == .uninstalled || model.isBusy)
-
-                    Spacer()
-
-                    Button {
-                        model.revealRuntimeFolder()
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .help("Show runtime folder")
-                }
-
-                Toggle("Start with launchd at login", isOn: Binding(
-                    get: { model.launchAtLogin },
-                    set: { model.toggleLaunchAtLogin($0) }
-                ))
-            }
-        }
-    }
-}
-
-private struct ServerPane: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Header(title: "Server", subtitle: "Connection details for the Wired server.")
-            SettingsSection("Connection") {
-                TextField("Wired URL", text: $model.config.server.url)
-                    .textFieldStyle(.roundedBorder)
-                Toggle("Store server password in Keychain", isOn: $model.config.server.useKeychainPassword)
-                SecureField("Server password", text: $model.serverPassword)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(!model.config.server.useKeychainPassword)
-                ArrayField(title: "Chat room IDs", values: $model.config.server.channels)
-                NumericField("Reconnect delay", value: $model.config.server.reconnectDelay, suffix: "seconds")
-                IntField("Max reconnect attempts", value: $model.config.server.maxReconnectAttempts, suffix: "0 = unlimited")
-            }
-        }
-    }
-}
-
-private struct IdentityPane: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Header(title: "Identity", subtitle: "How the bot appears on the Wired server.")
-            SettingsSection("Profile") {
-                HStack(alignment: .center, spacing: 14) {
-                    IdentityIconPreview(image: model.identityIconImage)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Button {
-                                model.chooseIdentityIcon()
-                            } label: {
-                                Label("Choose Icon", systemImage: "photo")
-                            }
-
-                            Button(role: .destructive) {
-                                model.clearIdentityIcon()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .disabled(model.config.identity.icon == nil)
-                            .help("Clear icon")
-                        }
-
-                        Text(model.config.identity.icon == nil ? "Default Wired icon" : "Custom icon embedded in the bot configuration")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                TextField("Nick", text: $model.config.identity.nick)
-                    .textFieldStyle(.roundedBorder)
-                TextField("Status", text: $model.config.identity.status)
-                    .textFieldStyle(.roundedBorder)
-                TextEditor(text: Binding(
-                    get: { model.config.identity.identityPreamble ?? "" },
-                    set: { model.config.identity.identityPreamble = $0.isEmpty ? nil : $0 }
-                ))
-                .frame(minHeight: 120)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2)))
-                TokenHelp(tokens: ["{nick}", "{model}", "{provider}", "{status}", "{server}"])
-            }
-        }
-    }
-}
-
-private struct IdentityIconPreview: View {
+struct IdentityIconPreview: View {
     let image: NSImage?
 
     var body: some View {
@@ -331,7 +28,7 @@ private struct IdentityIconPreview: View {
     }
 }
 
-private struct LLMPane: View {
+struct LLMPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
     private let providers = ["ollama", "openai", "anthropic"]
 
@@ -339,18 +36,18 @@ private struct LLMPane: View {
 
     private var modelPrompt: String {
         switch provider {
-        case "ollama": return "Model (as listed by ollama list)"
-        case "anthropic": return "Model (for example claude-haiku-5-5)"
-        default: return "Model (as named by the service)"
+        case "ollama": return "As listed by “ollama list”"
+        case "anthropic": return "For example claude-haiku-5-5"
+        default: return "As named by the service"
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Header(title: "LLM", subtitle: "\(model.providerTitle) · \(model.providerStatus.title)")
+            Header(title: "Model", subtitle: "The language model that writes the bot's answers.")
             SettingsSection("Provider") {
                 // Only a choice made here swaps the fields: a configuration loaded from disk keeps its own.
-                Picker("Provider", selection: Binding(
+                Picker("", selection: Binding(
                     get: { model.config.llm.provider },
                     set: { new in
                         let old = model.config.llm.provider
@@ -361,25 +58,33 @@ private struct LLMPane: View {
                     ForEach(providers, id: \.self) { Text(WiredBotAppViewModel.providerName($0)).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
 
                 // Anthropic has one fixed address; the two others are reached where you say.
                 if provider != "anthropic" {
-                    TextField(provider == "ollama" ? "Endpoint (http://localhost:11434)" : "Endpoint (base URL, without /v1)",
-                              text: $model.config.llm.endpoint)
+                    FieldRow("Address") {
+                        TextField(provider == "ollama" ? "http://localhost:11434" : "Base URL, without /v1",
+                                  text: $model.config.llm.endpoint)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                FieldRow("Model") {
+                    TextField(modelPrompt, text: $model.config.llm.model)
                         .textFieldStyle(.roundedBorder)
                 }
-                TextField(modelPrompt, text: $model.config.llm.model)
+                FieldRow("API key") {
+                    SecureField(provider == "ollama" ? "Optional" : "Required", text: Binding(
+                        get: { model.config.llm.apiKey ?? "" },
+                        set: { model.config.llm.apiKey = $0.isEmpty ? nil : $0 }
+                    ))
                     .textFieldStyle(.roundedBorder)
-                SecureField(provider == "ollama" ? "API key (optional)" : "API key", text: Binding(
-                    get: { model.config.llm.apiKey ?? "" },
-                    set: { model.config.llm.apiKey = $0.isEmpty ? nil : $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
+                }
                 .onChange(of: model.config.llm.endpoint) { _ in model.llmSettingsEdited() }
                 .onChange(of: model.config.llm.model) { _ in model.llmSettingsEdited() }
                 .onChange(of: model.config.llm.apiKey) { _ in model.llmSettingsEdited() }
 
                 HStack {
+                    Spacer().frame(width: FormLayout.labelWidth + FormLayout.controlSpacing - 8)
                     Button("Check Provider") {
                         Task { await model.checkProvider() }
                     }
@@ -405,14 +110,16 @@ private struct LLMPane: View {
             SettingsSection("System prompt") {
                 TextEditor(text: $model.config.llm.systemPrompt)
                     .font(.body)
-                    .frame(minHeight: 160)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2)))
+                    .frame(height: 180)
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
             }
         }
     }
 }
 
-private struct BehaviorPane: View {
+struct BehaviorPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
 
     var body: some View {
@@ -446,7 +153,7 @@ private struct BehaviorPane: View {
     }
 }
 
-private struct MemoryPane: View {
+struct MemoryPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
 
     private var conversationsPath: String {
@@ -506,7 +213,7 @@ private struct MemoryPane: View {
     }
 }
 
-private struct TriggersPane: View {
+struct TriggersPane: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
     @AppStorage("wiredbot.triggers.sortColumn") private var persistedSortColumn = TriggerSortColumn.name.rawValue
     @AppStorage("wiredbot.triggers.sortOrder") private var persistedSortOrder = TriggerSortDirection.forward.rawValue
@@ -557,6 +264,22 @@ private struct TriggersPane: View {
                 }
                 .disabled(selection == nil || !model.config.triggers.indices.contains(selection!))
                 Spacer()
+                let missing = TriggerConfig.missingDefaults(in: model.config.triggers)
+                if !missing.isEmpty {
+                    Menu {
+                        Button("Add All (\(missing.count))") { model.config.triggers.append(contentsOf: missing) }
+                        Divider()
+                        ForEach(missing, id: \.name) { trigger in
+                            Button("\(trigger.name) — \(trigger.eventTypes.map(triggerEventTitle).joined(separator: ", "))") {
+                                model.config.triggers.append(trigger)
+                            }
+                        }
+                    } label: {
+                        Label("Add Defaults", systemImage: "wand.and.stars")
+                    }
+                    .fixedSize()
+                    .help("Default triggers this configuration does not have yet. Those that speak unasked are added switched off.")
+                }
             }
 
             TextField("Search triggers", text: $searchText)
@@ -565,10 +288,16 @@ private struct TriggersPane: View {
             Table(rows, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Name", value: \.name) { row in
                     HStack(spacing: 6) {
-                        Image(systemName: row.trigger.isEnabled ? "checkmark.circle.fill" : "pause.circle")
-                            .foregroundStyle(row.trigger.isEnabled ? Color.green : Color.secondary)
+                        Toggle("", isOn: Binding(
+                            get: { model.config.triggers.indices.contains(row.index) && model.config.triggers[row.index].isEnabled },
+                            set: { if model.config.triggers.indices.contains(row.index) { model.config.triggers[row.index].isEnabled = $0 } }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
                         Text(row.name)
                             .lineLimit(1)
+                            .foregroundStyle(row.trigger.isEnabled ? .primary : .secondary)
                     }
                 }
                 TableColumn("Types", value: \.typesTitle) { row in
@@ -687,7 +416,7 @@ private struct TriggersPane: View {
     }
 }
 
-private enum TriggerSortColumn: String {
+enum TriggerSortColumn: String {
     case name
     case types
     case pattern
@@ -722,7 +451,7 @@ private enum TriggerSortColumn: String {
     }
 }
 
-private enum TriggerSortDirection: String {
+enum TriggerSortDirection: String {
     case forward
     case reverse
 
@@ -738,7 +467,7 @@ private enum TriggerSortDirection: String {
     }
 }
 
-private struct TriggerListRow: Identifiable {
+struct TriggerListRow: Identifiable {
     let index: Int
     let trigger: TriggerConfig
     var id: Int { index }
@@ -756,12 +485,12 @@ private struct TriggerListRow: Identifiable {
     }
 }
 
-private struct TriggerEditorItem: Identifiable {
+struct TriggerEditorItem: Identifiable {
     let index: Int
     var id: Int { index }
 }
 
-private struct TriggerEditorSheet: View {
+struct TriggerEditorSheet: View {
     @EnvironmentObject private var model: WiredBotAppViewModel
     @Environment(\.dismiss) private var dismiss
     let index: Int
@@ -785,99 +514,12 @@ private struct TriggerEditorSheet: View {
     }
 }
 
-private struct TriggerEditor: View {
-    @Binding var trigger: TriggerConfig
-    let delete: () -> Void
-
-    var body: some View {
-        SettingsSection(trigger.name.isEmpty ? "Trigger" : trigger.name) {
-            HStack {
-                TextField("Name", text: $trigger.name)
-                    .textFieldStyle(.roundedBorder)
-                Button(role: .destructive, action: delete) {
-                    Image(systemName: "trash")
-                }
-                .help("Delete trigger")
-            }
-            TextField("Pattern", text: $trigger.pattern)
-                .textFieldStyle(.roundedBorder)
-            TriggerEventTypesPicker(values: $trigger.eventTypes)
-            Toggle("Enabled", isOn: $trigger.isEnabled)
-            Toggle("Use LLM", isOn: $trigger.useLLM)
-            Toggle("Case sensitive", isOn: $trigger.caseSensitive)
-            NumericField("Cooldown", value: $trigger.cooldownSeconds, suffix: "seconds")
-            TextField("Static response", text: Binding(
-                get: { trigger.response ?? "" },
-                set: { trigger.response = $0.isEmpty ? nil : $0 }
-            ))
-            .textFieldStyle(.roundedBorder)
-            TokenHelp(tokens: responseTokens)
-            TextField("LLM prompt prefix", text: Binding(
-                get: { trigger.llmPromptPrefix ?? "" },
-                set: { trigger.llmPromptPrefix = $0.isEmpty ? nil : $0 }
-            ))
-            .textFieldStyle(.roundedBorder)
-            TokenHelp(tokens: responseTokens)
-        }
-    }
-
-    private var responseTokens: [String] {
-        let eventTypes = Set(trigger.eventTypes)
-        if eventTypes.contains("thread_added") || eventTypes.contains("thread_changed") {
-            return ["{nick}", "{subject}", "{board}", "{text}"]
-        }
-        if eventTypes.contains("file_uploaded") {
-            return ["{nick}", "{filename}", "{path}"]
-        }
-        if eventTypes.contains("user_join") || eventTypes.contains("user_leave") {
-            return ["{nick}", "{chatID}", "{userID}"]
-        }
-        if eventTypes.contains("user_status_changed") {
-            return ["{nick}", "{oldNick}", "{status}", "{chatID}", "{userID}"]
-        }
-        if eventTypes.contains("user_nick_changed") {
-            return ["{nick}", "{oldNick}", "{chatID}", "{userID}"]
-        }
-        if eventTypes.contains("broadcast") {
-            return ["{nick}", "{input}", "{body}", "{userID}"]
-        }
-        if eventTypes.contains("board_reaction_added") {
-            return ["{nick}", "{emoji}", "{count}", "{subject}", "{board}", "{thread}", "{post}"]
-        }
-        return ["{nick}", "{input}", "{chatID}"]
-    }
-}
-
-private struct TokenHelp: View {
-    let tokens: [String]
-
-    var body: some View {
-        if !tokens.isEmpty {
-            Text("Available tokens: \(tokens.joined(separator: ", "))")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-        }
-    }
-}
-
-private struct TriggerEventTypesPicker: View {
+struct TriggerEventTypesPicker: View {
     @Binding var values: [String]
 
-    private let options: [TriggerEventTypeOption] = [
-        .init(id: "chat", title: "Chat messages", detail: "Public chat messages"),
-        .init(id: "private", title: "Private messages", detail: "Direct messages to the bot"),
-        .init(id: "user_join", title: "User joined", detail: "A user joined a chat"),
-        .init(id: "user_leave", title: "User left", detail: "A user left a chat"),
-        .init(id: "user_status_changed", title: "User status changed", detail: "A user changed status or icon"),
-        .init(id: "user_nick_changed", title: "User nick changed", detail: "A user changed nickname"),
-        .init(id: "broadcast", title: "Broadcast", detail: "A server broadcast was received"),
-        .init(id: "file_uploaded", title: "File uploaded", detail: "A user uploaded a file"),
-        .init(id: "thread_added", title: "Board threads", detail: "New board thread"),
-        .init(id: "thread_changed", title: "Board replies", detail: "New reply on a board thread"),
-        .init(id: "board_reaction_added", title: "Board reaction added", detail: "A board reaction was added"),
-        .init(id: "all", title: "All trigger events", detail: "Match any supported trigger event")
-    ]
+    private let options: [TriggerEventTypeOption] = TriggerConfig.eventTypes.map {
+        TriggerEventTypeOption(id: $0.id, title: $0.title, detail: $0.detail)
+    }
 
     var body: some View {
         FieldRow("Event types") {
@@ -975,31 +617,7 @@ private struct TriggerEventTypesPicker: View {
     }
 }
 
-private struct TriggerEventTypeOption: Identifiable {
-    let id: String
-    let title: String
-    let detail: String
-}
-
-private func triggerEventTitle(_ value: String) -> String {
-    switch value {
-    case "chat": return "Chat messages"
-    case "private": return "Private messages"
-    case "user_join": return "User joined"
-    case "user_leave": return "User left"
-    case "user_status_changed": return "User status changed"
-    case "user_nick_changed": return "User nick changed"
-    case "broadcast": return "Broadcast"
-    case "file_uploaded": return "File uploaded"
-    case "thread_added": return "Board threads"
-    case "thread_changed": return "Board replies"
-    case "board_reaction_added": return "Board reaction added"
-    case "all": return "All trigger events"
-    default: return value
-    }
-}
-
-private struct FlowLayout<Content: View>: View {
+struct FlowLayout<Content: View>: View {
     let spacing: CGFloat
     @ViewBuilder let content: Content
 
@@ -1011,101 +629,13 @@ private struct FlowLayout<Content: View>: View {
     }
 }
 
-private struct DaemonPane: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Header(title: "Daemon", subtitle: "macOS launchd runtime.")
-            SettingsSection("LaunchAgent") {
-                PathRow(title: "Runtime", value: model.applicationSupportURL.path)
-                PathRow(title: "Binary", value: model.binaryURL.path)
-                PathRow(title: "LaunchAgent", value: model.launchAgentPlistURL.path)
-                PathRow(title: "Config", value: model.configURL.path)
-                HStack {
-                    Button("Show Runtime Folder") { model.revealRuntimeFolder() }
-                    Button("Open Config JSON") { model.openConfigFile() }
-                }
-            }
-
-            SettingsSection("Bot daemon fields") {
-                Toggle("Foreground", isOn: $model.config.daemon.foreground)
-                    .disabled(true)
-                PathField(title: "PID file", path: $model.config.daemon.pidFile) {}
-                PathField(title: "Log file", path: Binding(
-                    get: { model.config.daemon.logFile ?? "" },
-                    set: { model.config.daemon.logFile = $0.isEmpty ? nil : $0 }
-                )) {}
-                Picker("Log level", selection: $model.config.daemon.logLevel) {
-                    ForEach(["VERBOSE", "DEBUG", "INFO", "WARNING", "ERROR"], id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
-    }
-}
-
-private struct LogsPane: View {
-    @EnvironmentObject private var model: WiredBotAppViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Header(title: "Logs", subtitle: model.stderrURL.path)
-            TextEditor(text: .constant(model.logsText.isEmpty ? "No logs yet." : model.logsText))
-                .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 520)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2)))
-        }
-    }
-}
-
-private struct Header: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.largeTitle.weight(.semibold))
-            if !subtitle.isEmpty {
-                Text(subtitle)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-        }
-    }
-}
-
-private struct SettingsSection<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                content
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
-        } label: {
-            Text(title)
-                .font(.headline)
-        }
-    }
-}
-
-private enum FormLayout {
+enum FormLayout {
     static let labelWidth: CGFloat = 160
     static let controlSpacing: CGFloat = 12
     static let numberFieldWidth: CGFloat = 120
 }
 
-private struct FieldRow<Content: View>: View {
+struct FieldRow<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -1126,35 +656,7 @@ private struct FieldRow<Content: View>: View {
     }
 }
 
-private struct StatusCard: View {
-    let title: String
-    let value: String
-    let symbolName: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: symbolName)
-                    .foregroundStyle(color)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            Text(value)
-                .font(.headline)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.18)))
-    }
-}
-
-private struct NumericField: View {
+struct NumericField: View {
     let title: String
     @Binding var value: Double
     let suffix: String
@@ -1180,7 +682,7 @@ private struct NumericField: View {
     }
 }
 
-private struct IntField: View {
+struct IntField: View {
     let title: String
     @Binding var value: Int
     let suffix: String
@@ -1206,7 +708,7 @@ private struct IntField: View {
     }
 }
 
-private struct ArrayField: View {
+struct ArrayField: View {
     let title: String
     @Binding var values: [UInt32]
 
@@ -1226,7 +728,7 @@ private struct ArrayField: View {
     }
 }
 
-private struct StringArrayField: View {
+struct StringArrayField: View {
     let title: String
     @Binding var values: [String]
 
@@ -1247,7 +749,7 @@ private struct StringArrayField: View {
     }
 }
 
-private struct PathField: View {
+struct PathField: View {
     let title: String
     @Binding var path: String
     let choose: () -> Void
@@ -1276,7 +778,7 @@ private struct PathField: View {
     }
 }
 
-private struct PathRow: View {
+struct PathRow: View {
     let title: String
     let value: String
 
