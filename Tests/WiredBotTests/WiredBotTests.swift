@@ -183,4 +183,26 @@ final class ConversationMemoryTests: XCTestCase {
         XCTAssertFalse(config.memory.persist)
         XCTAssertEqual(config.memory.sharedAccounts, ["guest"])
     }
+
+    /// The application reads this file to show a bot it did not start itself.
+    func testStatusFileIsReadWhileItsBotLives() throws {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent("bot-\(UUID().uuidString).json")
+        let url = BotStatus.fileURL(forConfigAt: config)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(url.lastPathComponent.hasSuffix(".status.json"))
+        XCTAssertNil(BotStatus.read(from: url))
+
+        BotStatus(pid: getpid(), state: .connected, server: "example.test:4871", nick: "Bip", since: Date()).write(to: url)
+        let read = try XCTUnwrap(BotStatus.read(from: url))
+        XCTAssertEqual(read.state, .connected)
+        XCTAssertEqual(read.server, "example.test:4871")
+
+        // A status left behind by a bot that is gone does not count.
+        let gone = Process()
+        gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try gone.run()
+        gone.waitUntilExit()
+        BotStatus(pid: gone.processIdentifier, state: .connected, server: "example.test:4871", nick: "Bip", since: Date()).write(to: url)
+        XCTAssertNil(BotStatus.read(from: url))
+    }
 }

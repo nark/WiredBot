@@ -177,7 +177,8 @@ private struct DashboardPane: View {
             Header(title: "Wired Bot", subtitle: model.statusMessage)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
-                StatusCard(title: "Bot status", value: model.installState.title, symbolName: model.menuBarSymbolName, color: model.installState.color)
+                StatusCard(title: "Bot status", value: model.botStatusTitle, symbolName: model.menuBarSymbolName, color: model.botStatusColor)
+                StatusCard(title: "Connection", value: model.connectionTitle, symbolName: "point.3.connected.trianglepath.dotted", color: model.connectionColor)
                 StatusCard(title: "LLM model", value: model.modelTitle, symbolName: "brain.head.profile", color: .purple)
                 StatusCard(title: "Provider", value: "\(model.providerTitle) · \(model.providerStatus.title)", symbolName: "network", color: model.providerStatus.color)
                 StatusCard(title: "Config", value: model.configURL.path, symbolName: "doc.badge.gearshape", color: .blue)
@@ -195,6 +196,10 @@ private struct DashboardPane: View {
                         }
                     }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(model.isRunningOutsideApp)
+                    .help(model.isRunningOutsideApp
+                          ? "A bot already runs on this configuration (process \(model.liveStatus?.pid ?? 0)), started outside this application."
+                          : "")
 
                     Button("Restart") {
                         Task { await model.restartBot() }

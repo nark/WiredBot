@@ -65,6 +65,8 @@ final class WiredBotAppViewModel: ObservableObject {
     @Published var config = BotConfig()
     @Published var installState: BotInstallState = .uninstalled
     @Published var providerStatus: ProviderStatus = .unknown
+    /// What the running bot says about itself, whoever started it; nil when none runs on this configuration.
+    @Published var liveStatus: BotStatus?
     @Published var serverPassword = ""
     @Published var isBusy = false
     @Published var statusMessage = ""
@@ -105,6 +107,7 @@ final class WiredBotAppViewModel: ObservableObject {
     var launchctlService: String { "\(launchctlDomain)/\(launchAgentLabel)" }
 
     var menuBarSymbolName: String {
+        if isRunningOutsideApp { return "bolt.circle.fill" }
         switch installState {
         case .running: return "bolt.circle.fill"
         case .installed, .stopped: return "bolt.circle"
@@ -197,7 +200,43 @@ final class WiredBotAppViewModel: ObservableObject {
         refreshLogs()
     }
 
+    /// A bot runs on this configuration without having been started by the launch agent of this
+    /// application: from a terminal, a script or another service.
+    var isRunningOutsideApp: Bool { liveStatus != nil && installState != .running }
+
+    var botStatusTitle: String {
+        isRunningOutsideApp ? "Running (started outside this app)" : installState.title
+    }
+
+    var botStatusColor: Color {
+        isRunningOutsideApp ? .green : installState.color
+    }
+
+    var connectionTitle: String {
+        guard let status = liveStatus else {
+            return installState == .running ? "No status yet" : "Not running"
+        }
+        switch status.state {
+        case .connected: return "Connected to \(status.server) as \(status.nick)"
+        case .connecting: return "Connecting to \(status.server)…"
+        case .disconnected: return "Disconnected from \(status.server), retrying"
+        case .refused: return "Identity of \(status.server) refused"
+        }
+    }
+
+    var connectionColor: Color {
+        switch liveStatus?.state {
+        case .connected: return .green
+        case .connecting: return .blue
+        case .disconnected: return .orange
+        case .refused: return .red
+        case nil: return .secondary
+        }
+    }
+
     func refreshState() async {
+        let status = BotStatus.read(from: BotStatus.fileURL(forConfigAt: configURL))
+        if status != liveStatus { liveStatus = status }
         if !isInstalled {
             installState = .uninstalled
         } else if launchdPID != nil {

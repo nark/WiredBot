@@ -6,8 +6,10 @@ struct WiredBotMenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(model.installState.title, systemImage: model.menuBarSymbolName)
-                .foregroundStyle(model.installState.color)
+            Label(model.botStatusTitle, systemImage: model.menuBarSymbolName)
+                .foregroundStyle(model.botStatusColor)
+            Label(model.connectionTitle, systemImage: "point.3.connected.trianglepath.dotted")
+                .foregroundStyle(model.connectionColor)
 
             Divider()
 
@@ -31,6 +33,8 @@ struct WiredBotMenuView: View {
                     }
                 }
             }
+
+            .disabled(model.isRunningOutsideApp)
 
             Button("Restart Bot") {
                 Task { await model.restartBot() }

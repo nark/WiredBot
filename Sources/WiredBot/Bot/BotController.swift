@@ -47,6 +47,8 @@ public final class BotController: NSObject {
     /// scheduled its own attempt and the bot ended up logged in several times.
     private var reconnectPending = false
     private let conversationStoreURL: URL?
+    private let statusURL: URL?
+    private let statusLock = NSLock()
     /// Account of each connected user, by connection number.
     private var accountBySession: [UInt32: String] = [:]
     private var accountRequested: Set<UInt32> = []
@@ -87,8 +89,10 @@ public final class BotController: NSObject {
     ///   server identity is accepted.
     /// - Parameter conversationStoreURL: where conversations are written when
     ///   `memory.persist` is on; without it they are never written.
-    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil, conversationStoreURL: URL? = nil) {
+    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil, conversationStoreURL: URL? = nil,
+                statusURL: URL? = nil) {
         self.config         = config
+        self.statusURL      = statusURL
         self.identityStore  = identityStore
         self.conversationStoreURL = conversationStoreURL
         self.triggerEngine  = TriggerEngine(triggers: config.triggers)
@@ -185,6 +189,19 @@ public final class BotController: NSObject {
     public func stop() {
         isRunning = false
         connection?.disconnect()
+        if let statusURL { try? FileManager.default.removeItem(at: statusURL) }
+    }
+
+    /// Writes the state of the bot beside its configuration, when a status file was asked for.
+    private func publish(_ state: BotStatus.State) {
+        guard let statusURL else { return }
+        statusLock.lock()
+        defer { statusLock.unlock() }
+        let url = config.server.url
+        let parsed = Url(withString: url)
+        let server = "\(parsed.hostname):\(parsed.port)"
+        BotStatus(pid: getpid(), state: state, server: server, nick: config.identity.nick, since: Date())
+            .write(to: statusURL)
     }
 
     public func reload(config newConfig: BotConfig) {
@@ -272,6 +289,7 @@ public final class BotController: NSObject {
         }
 
         BotLogger.info("Connecting to \(url.urlString())…")
+        publish(.connecting)
         try conn.connect(withUrl: url)
         BotLogger.info("Key exchange with \(server): \(conn.usesPostQuantumKeyExchange ? "hybrid (P-521 + ML-KEM-768)" : "classical (P-521)")")
     }
@@ -339,6 +357,7 @@ public final class BotController: NSObject {
 
     public func handleLogin(connection: Connection) {
         BotLogger.info("Logged in as '\(config.identity.nick)' (userID: \(connection.userID ?? 0))")
+        publish(.connected)
         reconnectAttempts = 0
         // User numbers belong to a server session: after a reconnection the same number may be
         // somebody else, who must not inherit a conversation.
@@ -379,6 +398,7 @@ public final class BotController: NSObject {
         if !ignored { reconnectPending = true }
         reconnectLock.unlock()
         guard !ignored else { return }
+        publish(identityRefused ? .refused : .disconnected)
 
         let maxAttempts = config.server.maxReconnectAttempts
         if maxAttempts > 0, reconnectAttempts >= maxAttempts {
@@ -398,6 +418,7 @@ public final class BotController: NSObject {
                 try self.connectToServer()
             } catch {
                 BotLogger.error("Reconnect failed: \(error.localizedDescription)")
+                self.publish(self.identityRefused ? .refused : .disconnected)
                 self.handleDisconnect(error: error)
             }
         }
