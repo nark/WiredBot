@@ -93,13 +93,19 @@ struct WiredBotConfigurationView: View {
     @ViewBuilder
     private var detail: some View {
         if pane.fillsWindow {
-            paneView.padding(20)
+            // Sized by the window, never the other way round: left to itself, a pane that is not
+            // in a scroll view makes the window as tall as it would like to be, and the window
+            // content then slides under the toolbar.
+            GeometryReader { proxy in
+                paneView
+                    .padding(20)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
         } else {
             ScrollView {
                 paneView
-                    .frame(maxWidth: 780, alignment: .topLeading)
-                    .padding(24)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(24)
             }
         }
     }
@@ -656,6 +662,21 @@ struct ServicePane: View {
                 )) {}
                 PathField(title: "PID file", path: $model.config.daemon.pidFile) {}
             }
+        }
+    }
+}
+
+extension View {
+    /// Keeps the end of a scroll view in sight as lines are added, while the reader is at the end.
+    ///
+    /// Done with the scroll view's own anchor: asking a `ScrollViewReader` to scroll can, on
+    /// macOS, move the whole window content under its toolbar.
+    @ViewBuilder
+    func staysAtBottom(_ enabled: Bool = true) -> some View {
+        if #available(macOS 14.0, *) {
+            defaultScrollAnchor(enabled ? .bottom : nil)
+        } else {
+            self
         }
     }
 }

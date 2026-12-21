@@ -14,6 +14,22 @@ enum Snapshots {
         await model.refreshAll()
         model.refreshLive()
         model.refreshLogs()
+        // The whole window, as it opens (on the pane `-pane` names).
+        do {
+            let view = NSHostingView(rootView: WiredBotConfigurationView().environmentObject(model))
+            view.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+            let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.contentView = view
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            view.layoutSubtreeIfNeeded()
+            print("window: smallest size \(Int(view.fittingSize.width)) x \(Int(view.fittingSize.height)), frame \(Int(view.frame.width)) x \(Int(view.frame.height))")
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("window.png"))
+            }
+            window.contentView = nil
+        }
         for pane in BotSettingsPane.allCases {
             let size = NSSize(width: 820, height: pane.fillsWindow ? 640 : 1100)
             let view = NSHostingView(rootView: SnapshotPane(pane: pane).environmentObject(model))
@@ -24,6 +40,7 @@ enum Snapshots {
             // Lazy stacks and scroll views fill in over a few passes of the run loop.
             try? await Task.sleep(nanoseconds: 700_000_000)
             view.layoutSubtreeIfNeeded()
+            print("\(pane.rawValue): smallest size \(Int(view.fittingSize.width)) x \(Int(view.fittingSize.height))")
             guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: bitmap)
             if let data = bitmap.representation(using: .png, properties: [:]) {

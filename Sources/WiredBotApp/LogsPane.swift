@@ -49,8 +49,7 @@ struct LogsPane: View {
                 .help("Show the log files in Finder")
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
+            ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if shown.isEmpty {
                             Text(model.logsText.isEmpty ? "No log yet." : "No line matches.")
@@ -81,13 +80,7 @@ struct LogsPane: View {
                 }
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-                .onChange(of: shown.last?.id) { last in
-                    if follows, let last { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .onAppear {
-                    if let last = shown.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
-            }
+                .staysAtBottom(follows)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

@@ -31,12 +31,7 @@ struct WiredBotApplication: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Wired Bot", systemImage: model.menuBarSymbolName) {
-            WiredBotMenuView()
-                .environmentObject(model)
-        }
-        .menuBarExtraStyle(.menu)
-
+        // The window comes first: the first scene is the one opened at launch.
         WindowGroup("Wired Bot", id: "configuration") {
             WiredBotConfigurationView()
                 .environmentObject(model)
@@ -65,6 +60,12 @@ struct WiredBotApplication: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
         }
+
+        MenuBarExtra("Wired Bot", systemImage: model.menuBarSymbolName) {
+            WiredBotMenuView()
+                .environmentObject(model)
+        }
+        .menuBarExtraStyle(.menu)
     }
 }
 

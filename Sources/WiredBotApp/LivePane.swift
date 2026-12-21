@@ -85,8 +85,7 @@ struct LivePane: View {
     // MARK: Feed
 
     private var feed: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
+        ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if entries.isEmpty {
                         Text("Nothing yet. Messages appear here as they arrive.")
@@ -104,14 +103,7 @@ struct LivePane: View {
             }
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-            .onChange(of: entries.last?.id) { last in
-                guard let last else { return }
-                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last, anchor: .bottom) }
-            }
-            .onAppear {
-                if let last = entries.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-            }
-        }
+            .staysAtBottom()
     }
 
     // MARK: Users
