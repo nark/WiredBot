@@ -191,8 +191,14 @@ final class WiredBotAppViewModel: ObservableObject {
         Self.providerName(config.llm.provider)
     }
 
+    /// The provider of the configuration under the name the bot knows it by: a configuration
+    /// written by hand may say `claude` or `groq`, which the bot accepts.
+    var canonicalProvider: String {
+        LLMProviderFactory.canonicalName(of: config.llm.provider) ?? config.llm.provider.lowercased()
+    }
+
     static func providerName(_ provider: String) -> String {
-        switch provider.lowercased() {
+        switch LLMProviderFactory.canonicalName(of: provider) {
         case "ollama": return "Ollama"
         case "openai": return "OpenAI-compatible"
         case "anthropic": return "Anthropic"
@@ -206,7 +212,7 @@ final class WiredBotAppViewModel: ObservableObject {
     /// The endpoint and model of one provider mean nothing to another: leaving them in place showed
     /// the Ollama address and its "model found" under OpenAI or Anthropic.
     func llmProviderChanged(from old: String, to new: String) {
-        guard old != new else { return }
+        guard LLMProviderFactory.canonicalName(of: old) != new else { return }
         llmDrafts[old] = (config.llm.endpoint, config.llm.model, config.llm.apiKey)
         if let draft = llmDrafts[new] {
             config.llm.endpoint = draft.endpoint
@@ -378,10 +384,23 @@ final class WiredBotAppViewModel: ObservableObject {
             if fileManager.fileExists(atPath: launchAgentPlistURL.path) {
                 try fileManager.removeItem(at: launchAgentPlistURL)
             }
+            // The password saved for this server goes with the configuration that named it.
+            if savedConfig.server.useKeychainPassword {
+                try? ServerPasswordKeychain.deletePassword(
+                    service: ServerPasswordKeychain.service(for: savedConfig.server),
+                    account: ServerPasswordKeychain.account(for: savedConfig.server)
+                )
+            }
             if fileManager.fileExists(atPath: applicationSupportURL.path) {
                 try fileManager.removeItem(at: applicationSupportURL)
             }
+            // Back to a blank configuration that counts as saved: left as "unsaved changes", the
+            // next Save wrote the configuration and the launch agent again, undoing the uninstall.
             config = BotConfig()
+            serverPassword = ""
+            configureRuntimeDefaults()
+            rememberSavedConfiguration()
+            llmDrafts = [:]
             statusMessage = "Wired Bot uninstalled"
             await refreshState()
         } catch {
@@ -439,8 +458,9 @@ final class WiredBotAppViewModel: ObservableObject {
         guard isInstalled else { return }
 
         do {
+            // Either way the agent file says it, for the next login.
+            try writeLaunchAgentPlist()
             if enabled {
-                try writeLaunchAgentPlist()
                 try bootstrapLaunchAgent()
             } else if installState != .running {
                 _ = runProcess("/bin/launchctl", ["bootout", launchctlService])
@@ -471,7 +491,7 @@ final class WiredBotAppViewModel: ObservableObject {
     func saveConfigFromUI() {
         do {
             try saveConfig()
-            try writeLaunchAgentPlist()
+            try refreshLaunchAgentPlistIfInstalled()
             rememberSavedConfiguration()
             reloadRunningBotIfNeeded()
         } catch {
@@ -487,7 +507,7 @@ final class WiredBotAppViewModel: ObservableObject {
     func saveForPendingAction() -> Bool {
         do {
             try saveConfig()
-            try writeLaunchAgentPlist()
+            try refreshLaunchAgentPlistIfInstalled()
             rememberSavedConfiguration()
             reloadRunningBotIfNeeded()
             return true
@@ -537,6 +557,24 @@ final class WiredBotAppViewModel: ObservableObject {
             config.server.specPath = panel.url?.path
             saveConfigFromUI()
         }
+    }
+
+    /// Picks the extra log file, new or existing.
+    func chooseLogFile() {
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "The bot also writes its log to this file."
+        if let current = config.daemon.logFile, !current.isEmpty {
+            let url = URL(fileURLWithPath: current)
+            panel.directoryURL = url.deletingLastPathComponent()
+            panel.nameFieldStringValue = url.lastPathComponent
+        } else {
+            panel.directoryURL = logURL
+            panel.nameFieldStringValue = "wiredbot.log"
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        config.daemon.logFile = url.path
     }
 
     func chooseIdentityIcon() {
@@ -589,7 +627,7 @@ final class WiredBotAppViewModel: ObservableObject {
         let llm = config.llm
 
         do {
-            switch llm.provider.lowercased() {
+            switch canonicalProvider {
             case "ollama":
                 try await checkOllama(llm)
             case "openai":
@@ -597,7 +635,7 @@ final class WiredBotAppViewModel: ObservableObject {
             case "anthropic":
                 try await checkAnthropic(llm)
             default:
-                providerStatus = .unavailable("Unsupported provider")
+                providerStatus = .unavailable("Unknown provider “\(llm.provider)”")
             }
         } catch {
             providerStatus = .unavailable(error.localizedDescription)
@@ -938,6 +976,15 @@ final class WiredBotAppViewModel: ObservableObject {
         config.server.url = ServerPasswordKeychain.sanitizedURL(config.server.url)
     }
 
+    /// Saving the configuration keeps an existing launch agent up to date (the path of the
+    /// protocol file is in it) but never creates one: that is what installing and starting do.
+    /// Created on a mere Save, it stayed in ~/Library/LaunchAgents of a bot never installed, or
+    /// came back after an uninstall.
+    private func refreshLaunchAgentPlistIfInstalled() throws {
+        guard fileManager.fileExists(atPath: launchAgentPlistURL.path) else { return }
+        try writeLaunchAgentPlist()
+    }
+
     private func writeLaunchAgentPlist() throws {
         try bootstrapRuntime()
 
@@ -953,7 +1000,9 @@ final class WiredBotAppViewModel: ObservableObject {
             "Label": launchAgentLabel,
             "ProgramArguments": arguments,
             "WorkingDirectory": applicationSupportURL.path,
-            "RunAtLoad": true,
+            // launchd loads every agent of the folder at login; this is what makes it start the bot
+            // then, or not. Starting from the application does not depend on it (see below).
+            "RunAtLoad": launchAtLogin,
             "KeepAlive": false,
             "StandardOutPath": stdoutURL.path,
             "StandardErrorPath": stderrURL.path
@@ -974,6 +1023,13 @@ final class WiredBotAppViewModel: ObservableObject {
         let result = runProcess("/bin/launchctl", ["bootstrap", launchctlDomain, launchAgentPlistURL.path])
         if result.status != 0 {
             throw WiredBotAppError.launchctlFailed(result.errorOutput.isEmpty ? result.output : result.errorOutput)
+        }
+        // An agent that does not run at load has to be started by hand.
+        if !launchAtLogin {
+            let started = runProcess("/bin/launchctl", ["kickstart", launchctlService])
+            if started.status != 0 {
+                throw WiredBotAppError.launchctlFailed(started.errorOutput.isEmpty ? started.output : started.errorOutput)
+            }
         }
     }
 
