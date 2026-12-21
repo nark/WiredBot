@@ -127,9 +127,6 @@ public final class ConversationContext {
         var msgs = [LLMMessage(role: "system", content: systemPrompt)]
 
         let hasAwareness = channelAwareness.map { !$0.isEmpty } ?? false
-        if hasAwareness {
-            msgs.append(LLMMessage(role: "system", content: channelAwareness!))
-        }
 
         let cutoff: Date = maxAgeSeconds > 0
             ? Date().addingTimeInterval(-maxAgeSeconds)
@@ -139,11 +136,17 @@ public final class ConversationContext {
         let filtered = history.filter { $0.timestamp > cutoff }
         let dropped  = total - filtered.count
         msgs += filtered
-        msgs.append(LLMMessage(role: "user", content: userInput, images: userImages))
+        // What is happening in the chat goes with the message being answered, after the past
+        // conversation: placed before it, an old exchange with the same person weighed more
+        // than what had just been said. It is not kept in the history.
+        let turn = hasAwareness
+            ? "<chat_now>\n\(channelAwareness!)\n</chat_now>\n\nThe message to answer:\n\(userInput)"
+            : userInput
+        msgs.append(LLMMessage(role: "user", content: turn, images: userImages))
 
         BotLogger.debug(
             "[ctx] buildMessages → \(msgs.count) msg(s) total " +
-            "(system=\(hasAwareness ? 2 : 1), history=\(filtered.count)" +
+            "(system=1, chat=\(hasAwareness), history=\(filtered.count)" +
             (dropped > 0 ? " [\(dropped) expired]" : "") +
             ", user=1" +
             (maxAgeSeconds > 0 ? ", maxAge=\(Int(maxAgeSeconds))s" : "") +

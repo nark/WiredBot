@@ -334,4 +334,16 @@ final class ConversationMemoryTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("Bip · Léa · "))
         XCTAssertFalse(text.contains("{time}"))
     }
+
+    /// What is happening in the chat travels with the message answered, after the past conversation.
+    func testChatContextComesAfterThePastConversation() {
+        let context = ConversationContext(maxMessages: 10)
+        context.add(role: "user", content: "an old question")
+        context.recordAssistantResponse("an old answer")
+        let messages = context.buildMessages(systemPrompt: "prompt", channelAwareness: "[Bip = you] a sandwich?",
+                                             userInput: "what is in it?")
+        XCTAssertEqual(messages.map(\.role), ["system", "user", "assistant", "user"])
+        XCTAssertTrue(messages.last!.content.contains("[Bip = you] a sandwich?"))
+        XCTAssertTrue(messages.last!.content.hasSuffix("what is in it?"))
+    }
 }

@@ -79,6 +79,7 @@ public final class BotController: NSObject {
     // Tracks the last time the bot itself posted in each channel.
     // Used by respondAfterBotPost to keep the conversation open.
     private var lastBotPostByChannel: [UInt32: Date] = [:]
+    private var lastOperatorPostByChannel: [UInt32: Date] = [:]
     private let applicationInfo = WiredApplicationInfo.current().overriding(name: "WiredBot")
 
     private let identityStore: ServerIdentityStore?
@@ -334,6 +335,8 @@ public final class BotController: NSObject {
             message.addParameter(field: isAction ? "wired.chat.me" : "wired.chat.say", value: text)
             _ = connection.send(message: message)
             lastBotPostByChannel[chatID] = Date()
+            lastOperatorPostByChannel[chatID] = Date()
+            rememberOwn(isAction ? "* \(text)" : text, chatID: chatID)
             BotLogger.info("Operator: \(isAction ? "action" : "message") sent to chat \(chatID)")
             record(BotActivity(isAction ? .botAction : .botSay, chat: chatID, nick: config.identity.nick,
                                text: text, byOperator: true))
@@ -765,6 +768,7 @@ public final class BotController: NSObject {
         _ = connection.send(message: msg)
         lastResponseDate = Date()
         lastBotPostByChannel[chatID] = Date()
+        rememberOwn(body, chatID: chatID)
         count { $0.repliesSent += 1 }
         record(BotActivity(.botSay, chat: chatID, nick: config.identity.nick, text: body))
         BotLogger.debug("[\(chatID)] Sent: \(body.prefix(80))\(body.count > 80 ? "…" : "")")
@@ -1067,18 +1071,48 @@ public final class BotController: NSObject {
         }
     }
 
-    /// Builds the recent channel log as a system-level awareness snippet.
-    /// Excludes the triggering message itself to avoid duplication.
+    /// What the model is told about the chat it answers in: where it is, who is there, and what
+    /// was just said, its own lines included.
     private func buildChannelAwareness(chatID: UInt32, excludingText: String) -> String? {
+        let me = config.identity.nick
         var parts: [String] = []
 
-        // Recent chat messages
-        if let buf = channelMessageBuffer[chatID], buf.count > 1 {
-            let log = buf.dropLast()
-                .suffix(10)
-                .map { "[\($0.nick)] \($0.text)" }
+        var place = ["You are in the chat \"\(name(ofChat: chatID))\""]
+        if let server = connection?.serverInfo?.serverName, !server.isEmpty { place[0] += " on the server \"\(server)\"" }
+        place[0] += "."
+        if let topic = topic(ofChat: chatID), !topic.isEmpty { place.append("Topic of the chat: \(topic)") }
+        let others = (channelUsers[chatID] ?? [:]).values.filter { $0 != me }.sorted()
+        place.append(others.isEmpty ? "Nobody else is present." : "Present with you: \(others.joined(separator: ", ")).")
+        let now = DateFormatter()
+        now.dateFormat = "EEEE d MMMM yyyy, HH:mm"
+        place.append("It is \(now.string(from: Date())).")
+        parts.append(place.joined(separator: "\n"))
+
+        // Recent chat messages, without the one being answered
+        var lines = channelMessageBuffer[chatID] ?? []
+        if let last = lines.lastIndex(where: { $0.nick != me && excludingText.hasSuffix($0.text) }) {
+            lines.remove(at: last)
+        }
+        if !lines.isEmpty {
+            let log = lines.suffix(12)
+                .map { $0.nick == me ? "[\(me) = you] \($0.text)" : "[\($0.nick)] \($0.text)" }
                 .joined(separator: "\n")
-            parts.append("Recent channel activity (context only — do not repeat or summarise this):\n\(log)")
+            parts.append("""
+                What was just said in this chat, oldest first:
+                \(log)
+                The lines marked "= you" are yours: you said them, whether or not you remember writing them. \
+                Stand by them and stay consistent with them; a message that follows one of them is most likely \
+                an answer to it. Use this to follow the talk; do not repeat or summarise it.
+                """)
+            if let last = lines.last, last.nick == me {
+                parts.append("""
+                    Your last line in this chat was: "\(last.text)"
+                    The message to answer comes right after it, so read it as a reply to that line, \
+                    not to an older conversation with the same person.
+                    """)
+            }
+            parts.append("Earlier turns of this conversation may be hours or days old. "
+                + "What was just said in the chat comes first when the two differ.")
         }
 
         // Recent board threads — lets users ask follow-up questions about them
@@ -1096,7 +1130,7 @@ public final class BotController: NSObject {
             }
         }
 
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+        return parts.joined(separator: "\n\n")
     }
 
     // MARK: - User tracking
@@ -1134,13 +1168,11 @@ public final class BotController: NSObject {
     /// asks the LLM whether it wants to interject naturally into the conversation.
     public func trackMessage(nick: String, text: String, chatID: UInt32) {
         let cfg = config.behavior
-        guard cfg.spontaneousReply else { return }
 
-        // Accumulate in rolling buffer
-        var buf = channelMessageBuffer[chatID] ?? []
-        buf.append((nick: nick, text: text))
-        if buf.count > maxPassiveBufferSize { buf.removeFirst() }
-        channelMessageBuffer[chatID] = buf
+        // The chat is remembered whatever the settings: it is what lets the bot follow a talk.
+        remember(nick: nick, text: text, chatID: chatID)
+        guard cfg.spontaneousReply else { return }
+        let buf = channelMessageBuffer[chatID] ?? []
 
         // Increment per-channel counter
         let count = (channelMessageCount[chatID] ?? 0) + 1
@@ -1229,6 +1261,27 @@ public final class BotController: NSObject {
 
     /// Returns true if the bot posted in `chatID` within `threadTimeoutSeconds`.
     /// Used to keep a channel conversation open after a bot-initiated message.
+    private func remember(nick: String, text: String, chatID: UInt32) {
+        var buf = channelMessageBuffer[chatID] ?? []
+        buf.append((nick: nick, text: text))
+        if buf.count > maxPassiveBufferSize { buf.removeFirst() }
+        channelMessageBuffer[chatID] = buf
+    }
+
+    /// What the bot posted itself, replies, triggers and the operator's words alike: without it
+    /// the bot could not answer "what did you just say?".
+    func rememberOwn(_ text: String, chatID: UInt32) {
+        remember(nick: config.identity.nick, text: text, chatID: chatID)
+    }
+
+    /// True for a while after the operator spoke under the bot's name: whoever answers is
+    /// answering the bot, mention or not.
+    public func hasOperatorRecentlyPosted(in chatID: UInt32) -> Bool {
+        guard let last = lastOperatorPostByChannel[chatID] else { return false }
+        let timeout = config.behavior.threadTimeoutSeconds
+        return timeout > 0 && Date().timeIntervalSince(last) < timeout
+    }
+
     public func hasBotRecentlyPosted(in chatID: UInt32) -> Bool {
         guard let last = lastBotPostByChannel[chatID] else { return false }
         let timeout = config.behavior.threadTimeoutSeconds

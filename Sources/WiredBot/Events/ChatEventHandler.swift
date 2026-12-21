@@ -63,8 +63,8 @@ public final class ChatEventHandler {
         let cfg                = bot.config.behavior
         let inConversation     = cfg.respondToConversation &&
                                  bot.hasActiveConversation(userID: userID, chatID: chatID)
-        let botInitiated       = cfg.respondAfterBotPost &&
-                                 bot.hasBotRecentlyPosted(in: chatID)
+        let botInitiated       = (cfg.respondAfterBotPost && bot.hasBotRecentlyPosted(in: chatID))
+                                 || bot.hasOperatorRecentlyPosted(in: chatID)
         let willRespond        = cfg.respondToAll || (cfg.respondToMentions && mentioned)
                                  || inConversation || botInitiated
 
