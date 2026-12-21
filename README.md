@@ -480,7 +480,7 @@ Examples of your own:
 |-----|------|---------|-------------|
 | `foreground` | bool | `false` | Do not fork into the background. Useful for Docker, systemd with `Type=simple`, or debugging. |
 | `pidFile` | string | `"/tmp/wiredbot.pid"` | Path of the PID file written at startup and removed at shutdown. |
-| `logFile` | string? | `null` | Log file path. `null`: standard output. Set: the file only. |
+| `logFile` | string? | `null` | Log file path. `null`: standard output. Set: the file only. A new file is started every day, or at 10 MB; the seven previous ones are kept beside it. |
 | `logLevel` | string | `"INFO"` | Log level: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`. `"VERBOSE"` is accepted and treated as `"DEBUG"`. `DEBUG` writes every message the bot reads, private ones included. |
 
 ```json

@@ -31,6 +31,10 @@ public enum BotLogger {
             Logger.setDestinations([.File], filePath: fileName)
             // setFileDestination appends fileName to dir → dir/fileName
             _ = Logger.setFileDestination(dir)
+            // As the server does. Left to its defaults, Logger starts a new file every minute, and with
+            // seven files kept only the last minutes of the bot's activity could be read.
+            Logger.setTimeLimit(.Day)
+            Logger.setLimitLogSize(10 * 1024 * 1024)
         } else {
             Logger.setDestinations([.Stdout])
         }
