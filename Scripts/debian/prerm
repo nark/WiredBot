@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if command -v systemctl >/dev/null 2>&1; then
+  if [[ "${1:-}" = "upgrade" ]]; then
+    if systemctl is-active --quiet wiredbot.service; then
+      install -D -m 0644 /dev/null /run/wiredbot.service.was-active
+    else
+      rm -f /run/wiredbot.service.was-active
+    fi
+    systemctl stop wiredbot.service >/dev/null 2>&1 || true
+  else
+    rm -f /run/wiredbot.service.was-active
+    systemctl stop wiredbot.service >/dev/null 2>&1 || true
+    systemctl disable wiredbot.service >/dev/null 2>&1 || true
+  fi
+fi

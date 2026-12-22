@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if ! getent group wiredbot >/dev/null 2>&1; then
+  groupadd --system wiredbot
+fi
+if ! id -u wiredbot >/dev/null 2>&1; then
+  useradd --system --gid wiredbot --home-dir /var/lib/wiredbot --create-home --shell /usr/sbin/nologin --comment "WiredBot service account" wiredbot
+fi
+install -d -m 0750 -o wiredbot -g wiredbot /var/lib/wiredbot
+install -d -m 0750 -o wiredbot -g wiredbot /var/log/wiredbot
+install -d -m 0755 /etc/wiredbot
+[[ -f /etc/wiredbot/wiredbot.json ]] || install -m 0640 -o root -g wiredbot /usr/share/wiredbot/wiredbot.json.example /etc/wiredbot/wiredbot.json
+[[ -f /usr/share/wiredbot/wired.xml ]]
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  if [[ -f /run/wiredbot.service.was-active ]]; then
+    systemctl start wiredbot.service || true
+    rm -f /run/wiredbot.service.was-active
+  fi
+fi
