@@ -759,7 +759,11 @@ final class WiredBotAppViewModel: ObservableObject {
 
         let wasRunning = launchdPID != nil
         do {
-            let wasUpdated = try synchronizeInstalledBinaryIfNeeded()
+            // The protocol definition goes with the program: one without the other leaves an
+            // updated bot speaking the protocol of the version first installed.
+            let specWasUpdated = try synchronizeInstalledSpecIfNeeded()
+            let binaryWasUpdated = try synchronizeInstalledBinaryIfNeeded()
+            let wasUpdated = specWasUpdated || binaryWasUpdated
             if wasUpdated {
                 statusMessage = wasRunning
                     ? "Wired Bot binary updated; restart required"
@@ -849,18 +853,22 @@ final class WiredBotAppViewModel: ObservableObject {
     }
 
     private func installSpecIfNeeded() throws {
-        guard !fileManager.fileExists(atPath: bundledSpecURL.path) else { return }
+        _ = try synchronizeInstalledSpecIfNeeded()
+    }
 
-        if let bundled = Bundle.main.url(forResource: "wired", withExtension: "xml") {
-            try fileManager.copyItem(at: bundled, to: bundledSpecURL)
-            return
-        }
-
-        let checkout = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    /// Puts the protocol definition of this version in place, unless it is there already. Nobody
+    /// edits it: a bot with a definition of its own names it in its configuration.
+    private func synchronizeInstalledSpecIfNeeded() throws -> Bool {
+        let checkout = URL(fileURLWithPath: fileManager.currentDirectoryPath)
             .appendingPathComponent(".build/checkouts/WiredSwift/Sources/WiredSwift/Resources/wired.xml")
-        if fileManager.fileExists(atPath: checkout.path) {
-            try fileManager.copyItem(at: checkout, to: bundledSpecURL)
-        }
+        let source = Bundle.main.url(forResource: "wired", withExtension: "xml")
+            ?? (fileManager.fileExists(atPath: checkout.path) ? checkout : nil)
+        guard let source else { return false }
+
+        let current = try Data(contentsOf: source)
+        guard (try? Data(contentsOf: bundledSpecURL)) != current else { return false }
+        try current.write(to: bundledSpecURL, options: .atomic)
+        return true
     }
 
     private func resolveSourceBinary() -> URL? {
