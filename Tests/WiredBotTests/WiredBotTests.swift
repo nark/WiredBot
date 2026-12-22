@@ -1,6 +1,25 @@
 import XCTest
 @testable import WiredBotCore
 
+final class AwaitedAnswerTests: XCTestCase {
+    /// What the bot says it obtained is what the server granted.
+    func testAnAnswerReachesTheRequestItBelongsToOnce() {
+        let bot = BotController(config: BotConfig())
+        var answers: [String] = []
+        bot.expectAnswer(to: 4) { answers.append("boards: \($0 ?? "accepted")") }
+        bot.expectAnswer(to: 5) { answers.append("events: \($0 ?? "accepted")") }
+
+        XCTAssertFalse(bot.handleAnswer(to: nil, refusal: nil))
+        XCTAssertFalse(bot.handleAnswer(to: 9, refusal: "permission_denied"))
+        XCTAssertTrue(answers.isEmpty)
+
+        XCTAssertTrue(bot.handleAnswer(to: 5, refusal: "permission_denied"))
+        XCTAssertTrue(bot.handleAnswer(to: 4, refusal: nil))
+        XCTAssertFalse(bot.handleAnswer(to: 4, refusal: nil))
+        XCTAssertEqual(answers, ["events: permission_denied", "boards: accepted"])
+    }
+}
+
 final class ConversationIsolationTests: XCTestCase {
     private func remembered(_ bot: BotController, _ key: String) -> Int {
         // The system prompt and the new turn are always there; the rest is what was remembered.

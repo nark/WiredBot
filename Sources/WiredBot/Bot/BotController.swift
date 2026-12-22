@@ -55,7 +55,12 @@ public final class BotController: NSObject {
     /// Account of each connected user, by connection number.
     private var accountBySession: [UInt32: String] = [:]
     private var accountRequested: Set<UInt32> = []
+    /// Set when the server refused to tell whose account a user has: not asked again in this session.
+    private var accountsRefused = false
     private let accountLock = NSLock()
+    /// What to do with the answer to a request, by transaction.
+    private var awaitedAnswers: [UInt32: (String?) -> Void] = [:]
+    private let answersLock = NSLock()
     /// Set when a server was refused because its identity changed.
     private var identityRefused = false
     private let reconnectLock = NSLock()
@@ -540,13 +545,48 @@ public final class BotController: NSObject {
     private func requestAccount(ofUser userID: UInt32) {
         guard config.memory.byAccount, let connection, let spec, connection.isConnected() else { return }
         accountLock.lock()
-        let wanted = accountBySession[userID] == nil && !accountRequested.contains(userID)
+        let wanted = !accountsRefused && accountBySession[userID] == nil && !accountRequested.contains(userID)
         if wanted { accountRequested.insert(userID) }
         accountLock.unlock()
         guard wanted else { return }
         let message = P7Message(withName: "wired.user.get_info", spec: spec)
         message.addParameter(field: "wired.user.id", value: userID)
-        _ = connection.send(message: message)
+        send(message, on: connection) { [weak self] refusal in
+            guard let self, let refusal else { return }
+            self.accountLock.lock()
+            let first = !self.accountsRefused
+            self.accountsRefused = true
+            self.accountLock.unlock()
+            guard first else { return }
+            BotLogger.warning("The server does not tell the bot which account people use (\(refusal)): conversations end when "
+                + "people leave. The bot's account needs the \"get user info\" privilege.")
+        }
+    }
+
+    // MARK: - Answers awaited
+
+    /// Sends a request and calls `completion` with the server's answer: nil when it accepted,
+    /// otherwise the reason of the refusal. Called on the main queue, like every message.
+    private func send(_ message: P7Message, on connection: Connection, completion: @escaping (String?) -> Void) {
+        guard connection.send(message: message), let transaction = message.uint32(forField: "wired.transaction") else { return }
+        expectAnswer(to: transaction, completion: completion)
+    }
+
+    func expectAnswer(to transaction: UInt32, completion: @escaping (String?) -> Void) {
+        answersLock.lock()
+        awaitedAnswers[transaction] = completion
+        answersLock.unlock()
+    }
+
+    /// Tells whoever sent the request that its answer came. Returns false when nobody awaits it.
+    @discardableResult
+    func handleAnswer(to transaction: UInt32?, refusal: String?) -> Bool {
+        guard let transaction else { return false }
+        answersLock.lock()
+        let completion = awaitedAnswers.removeValue(forKey: transaction)
+        answersLock.unlock()
+        completion?(refusal)
+        return completion != nil
     }
 
     /// Deletes every conversation the user has with the bot, in memory and on disk.
@@ -795,7 +835,12 @@ public final class BotController: NSObject {
         accountLock.lock()
         accountBySession.removeAll()
         accountRequested.removeAll()
+        accountsRefused = false
         accountLock.unlock()
+        // Transactions are counted again from the start on a new connection.
+        answersLock.lock()
+        awaitedAnswers.removeAll()
+        answersLock.unlock()
         for chatID in config.server.channels {
             BotLogger.info("Joining channel \(chatID)…")
             _ = connection.joinChat(chatID: chatID)
@@ -806,14 +851,26 @@ public final class BotController: NSObject {
             // The names of the public chats, for the operator.
             _ = connection.send(message: P7Message(withName: "wired.chat.get_chats", spec: spec))
             let sub = P7Message(withName: "wired.board.subscribe_boards", spec: spec)
-            _ = connection.send(message: sub)
-            BotLogger.info("Subscribed to board broadcasts")
+            send(sub, on: connection) { refusal in
+                if let refusal {
+                    BotLogger.warning("Not subscribed to the boards (\(refusal)): new threads and replies will not be seen. "
+                        + "The bot's account needs the \"read boards\" privilege.")
+                } else {
+                    BotLogger.info("Subscribed to the boards")
+                }
+            }
 
             // File uploads are only known through the server's event stream, which the
             // account must be allowed to read ("view events" privilege).
             if triggerEngine.hasEnabledTrigger(forEventType: "file_uploaded") {
-                _ = connection.send(message: P7Message(withName: "wired.event.subscribe", spec: spec))
-                BotLogger.info("Asked for server events, to announce uploads (the account needs the \"view events\" privilege)")
+                send(P7Message(withName: "wired.event.subscribe", spec: spec), on: connection) { refusal in
+                    if let refusal {
+                        BotLogger.warning("Not subscribed to server events (\(refusal)): uploads will not be announced. "
+                            + "The bot's account needs the \"view events\" privilege.")
+                    } else {
+                        BotLogger.info("Subscribed to server events, to announce uploads")
+                    }
+                }
             }
         }
     }

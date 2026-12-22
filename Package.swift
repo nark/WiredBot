@@ -14,10 +14,6 @@ let package = Package(
         .executable(
             name: "WiredBot",
             targets: ["WiredBotExecutable"]
-        ),
-        .executable(
-            name: "WiredBotApp",
-            targets: ["WiredBotApp"]
         )
     ],
     dependencies: [
@@ -44,14 +40,21 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ],
             path: "Sources/WiredBotExecutable"
-        ),
-        .executableTarget(
-            name: "WiredBotApp",
-            dependencies: ["WiredBotCore"],
-            path: "Sources/WiredBotApp",
-            resources: [
-                .process("Resources")
-            ]
         )
     ]
 )
+
+// The configuration app is made of AppKit and SwiftUI: elsewhere, the package is the bot alone.
+#if os(macOS)
+package.products.append(.executable(name: "WiredBotApp", targets: ["WiredBotApp"]))
+package.targets.append(
+    .executableTarget(
+        name: "WiredBotApp",
+        dependencies: ["WiredBotCore"],
+        path: "Sources/WiredBotApp",
+        resources: [
+            .process("Resources")
+        ]
+    )
+)
+#endif

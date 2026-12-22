@@ -42,11 +42,15 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
 
     public func connectionDidReceiveMessage(connection: Connection, message: P7Message) {
         guard let bot = bot else { return }
+        // The first message of the answer is enough to know that the request was accepted.
+        bot.handleAnswer(to: message.uint32(forField: "wired.transaction"), refusal: nil)
         route(message: message, connection: connection, bot: bot)
     }
 
     public func connectionDidReceiveError(connection: Connection, message: P7Message) {
         let reason = message.string(forField: "wired.error.string") ?? message.description
+        // A request that explains its own refusal needs no second line.
+        if bot?.handleAnswer(to: message.uint32(forField: "wired.transaction"), refusal: reason) == true { return }
         BotLogger.warning("Server error: \(reason)")
     }
 
