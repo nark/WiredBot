@@ -78,7 +78,7 @@ struct LogsPane: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .staysAtBottom(follows)
+                .staysAtBottom(follows, shortFromTop: true)
                 .contentSurface()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

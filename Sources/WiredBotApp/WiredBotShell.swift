@@ -743,9 +743,16 @@ extension View {
     ///
     /// Done with the scroll view's own anchor: asking a `ScrollViewReader` to scroll can, on
     /// macOS, move the whole window content under its toolbar.
+    ///
+    /// - Parameter shortFromTop: content shorter than the view starts at the top, as a log reads,
+    ///   instead of resting at the bottom (macOS 15).
     @ViewBuilder
-    func staysAtBottom(_ enabled: Bool = true) -> some View {
-        if #available(macOS 14.0, *) {
+    func staysAtBottom(_ enabled: Bool = true, shortFromTop: Bool = false) -> some View {
+        if #available(macOS 15.0, *), shortFromTop {
+            defaultScrollAnchor(enabled ? .bottom : nil, for: .initialOffset)
+                .defaultScrollAnchor(enabled ? .bottom : nil, for: .sizeChanges)
+                .defaultScrollAnchor(.top, for: .alignment)
+        } else if #available(macOS 14.0, *) {
             defaultScrollAnchor(enabled ? .bottom : nil)
         } else {
             self
