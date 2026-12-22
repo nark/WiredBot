@@ -246,7 +246,7 @@ base64 -i my-icon.png     # macOS
 | `contextMaxAgeSeconds` | float | `7200.0` | Messages older than this (seconds) are excluded from context. `0` = keep all. Default: 2 hours. |
 | `enableSummarization` | bool | `false` | When the context window fills up, summarise the oldest half via LLM instead of silently dropping it. Costs one extra LLM call but gives the bot long-term memory. |
 | `vision` | bool | `false` | The model is shown the images sent in chat or in private (two a message at most). Leave it off for a model that cannot see. |
-| `documents` | bool | `false` | The model is given the text of PDF and text files sent in chat or in private (two a message at most, the first 12,000 characters of each; PDF on macOS only). The text leaves for the model's provider and is not kept afterwards. |
+| `documents` | bool | `false` | The model is given the text of PDF and text files sent in chat or in private (two a message at most, the first 12,000 characters of each; PDF on macOS only). The text leaves for the model's provider, which may keep it under its own terms; the bot itself does not. Tell your users. |
 
 ```json
 "llm": {

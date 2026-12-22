@@ -101,7 +101,7 @@ struct LLMPane: View {
 
         SettingsSection("Attachments", symbolName: "paperclip") {
             ExplainedToggle("The model can read attached files",
-                            detail: "The text of PDF and text files sent in chat or in private is given to the model (two a message at most, the first 12,000 characters of each). It leaves for the model's provider, and is not kept afterwards.",
+                            detail: "The text of PDF and text files sent in chat or in private is given to the model (two a message at most, the first 12,000 characters of each). It leaves for the model's provider, which may keep it under its own terms; the bot itself does not. Tell your users.",
                             isOn: $model.config.llm.documents)
             ExplainedToggle("The model can see images",
                             detail: "Images sent in chat or in private are shown to the model (two a message at most, those the server gives a preview of). Leave it off for a model that cannot see: it would refuse the whole request.",

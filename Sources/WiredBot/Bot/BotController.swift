@@ -85,7 +85,7 @@ public final class BotController: NSObject {
     private var lastOperatorPostByChannel: [UInt32: Date] = [:]
     private let applicationInfo = WiredApplicationInfo.current().overriding(name: "WiredBot")
 
-    private let identityStore: ServerIdentityStore?
+    private let identityStore: KnownServerIdentities?
 
     // Live state shown to the operator, and orders taken from them.
     private let controlDirectory: URL?
@@ -110,7 +110,7 @@ public final class BotController: NSObject {
     /// - Parameter controlDirectory: where the operator leaves orders (see `BotControl`); without
     ///   it the bot takes none.
     /// - Parameter activityURL: where the bot writes what it lately saw and did.
-    public init(config: BotConfig, identityStore: ServerIdentityStore? = nil, conversationStoreURL: URL? = nil,
+    public init(config: BotConfig, identityStore: KnownServerIdentities? = nil, conversationStoreURL: URL? = nil,
                 statusURL: URL? = nil, controlDirectory: URL? = nil, activityURL: URL? = nil) {
         self.config         = config
         self.statusURL      = statusURL
@@ -681,58 +681,42 @@ public final class BotController: NSObject {
         let url = Url(withString: resolvedServerURL())
 
         // A bot has nobody to ask: it remembers the identity seen first and refuses any other.
-        let store = identityStore
-        let server = "\(url.hostname):\(url.port)"
-        conn.serverTrustHandler = { [unowned self] fingerprint, _, _ in
-            guard let store else {
-                BotLogger.warning("Server identity not checked: no identity file configured")
-                return true
+        if let store = identityStore {
+            let server = "\(url.hostname):\(url.port)"
+            let trust = store.handlers(host: url.hostname, port: url.port) { [unowned self] event in
+                note(event, server: server, file: store.fileURL.path)
             }
-            switch store.decide(fingerprint: fingerprint, host: url.hostname, port: url.port) {
-            case .known:
-                return true
-            case .recorded:
-                BotLogger.info("Recorded the identity of \(server): \(fingerprint)")
-                return true
-            case .withoutIdentity:
-                BotLogger.warning("\(server) does not prove its identity (older server)")
-                return true
-            case .refused:
-                BotLogger.error("The identity of \(server) has changed\(fingerprint.isEmpty ? " (it shows none)" : ""). "
-                    + "Not connecting. If the change is expected, remove \(server) from \(store.fileURL.path)")
-                self.identityRefused = true
-                return false
-            case .unreadable:
-                BotLogger.error("Cannot read \(store.fileURL.path): the identity of \(server) cannot be checked. "
-                    + "Not connecting. Repair or remove the file, then restart the bot.")
-                self.identityRefused = true
-                return false
-            }
-        }
-
-        conn.postQuantumTrustHandler = { [unowned self] fingerprint in
-            guard let store else { return true }
-            switch store.decidePostQuantum(fingerprint: fingerprint, host: url.hostname, port: url.port) {
-            case .known, .withoutIdentity:
-                return true
-            case .recorded:
-                BotLogger.info("Recorded the post-quantum identity of \(server): \(fingerprint ?? "")")
-                return true
-            case .refused:
-                BotLogger.error("The post-quantum identity of \(server) has changed\(fingerprint == nil ? " (it shows none)" : ""). "
-                    + "Not connecting. If the change is expected, remove \(server)#pq from \(store.fileURL.path)")
-                self.identityRefused = true
-                return false
-            case .unreadable:
-                self.identityRefused = true
-                return false
-            }
+            conn.serverTrustHandler = trust.identity
+            conn.postQuantumTrustHandler = trust.postQuantum
+        } else {
+            BotLogger.warning("Server identity not checked: no identity file configured")
         }
 
         BotLogger.info("Connecting to \(url.urlString())…")
         publish(.connecting)
         try conn.connect(withUrl: url)
-        BotLogger.info("Key exchange with \(server): \(conn.usesPostQuantumKeyExchange ? "hybrid (P-521 + ML-KEM-768)" : "classical (P-521)")")
+        BotLogger.info("Key exchange with \(url.hostname):\(url.port): \(conn.usesPostQuantumKeyExchange ? "hybrid (P-521 + ML-KEM-768)" : "classical (P-521)")")
+    }
+
+    private func note(_ event: KnownServerIdentities.Event, server: String, file: String) {
+        func name(_ kind: KnownServerIdentities.Kind) -> String { kind == .postQuantum ? "post-quantum identity" : "identity" }
+        switch event {
+        case .recorded(let kind, let fingerprint), .updated(let kind, let fingerprint):
+            BotLogger.info("Recorded the \(name(kind)) of \(server): \(fingerprint)")
+        case .withoutIdentity:
+            BotLogger.warning("\(server) does not prove its identity (older server)")
+        case .refused(let kind, let shown, _):
+            BotLogger.error("The \(name(kind)) of \(server) has changed\(shown.isEmpty ? " (it shows none)" : ""). "
+                + "Not connecting. If the change is expected, remove the lines of \(server) from \(file)")
+            identityRefused = true
+        case .unreadable:
+            BotLogger.error("Cannot read \(file): the identity of \(server) cannot be checked. "
+                + "Not connecting. Repair or remove the file, then restart the bot.")
+            identityRefused = true
+        case .notSaved(let reason):
+            BotLogger.error("Cannot save the identity of \(server) in \(file): \(reason). "
+                + "It is accepted for now, and will not be recognised after a restart.")
+        }
     }
 
     private func applyLiveIdentityIfNeeded(old: IdentityConfig, new: IdentityConfig) {

@@ -105,7 +105,7 @@ struct RunCommand: ParsableCommand {
         }
         let identityFile = URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".known-servers.json"
         let bot = BotController(config: botConfig,
-                                identityStore: ServerIdentityStore(fileURL: URL(fileURLWithPath: identityFile)),
+                                identityStore: KnownServerIdentities(fileURL: URL(fileURLWithPath: identityFile)),
                                 conversationStoreURL: URL(fileURLWithPath:
                                     URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".conversations.json"),
                                 statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)),
