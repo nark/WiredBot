@@ -13,6 +13,15 @@ final class ServerIdentityStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: fileURL)
     }
 
+    /// A damaged file must not turn into "never met anyone": whoever answers would get the password.
+    func testAnUnreadableFileAcceptsNobodyAndIsLeftAsItIs() throws {
+        try Data("{\"example.org".utf8).write(to: fileURL)
+        let store = ServerIdentityStore(fileURL: fileURL)
+        XCTAssertEqual(store.decide(fingerprint: "aa11", host: "example.org", port: 4871), .unreadable)
+        XCTAssertEqual(store.decidePostQuantum(fingerprint: "pq", host: "example.org", port: 4871), .unreadable)
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), "{\"example.org")
+    }
+
     func testFirstIdentityIsRecordedAndAnotherRefused() {
         let store = ServerIdentityStore(fileURL: fileURL)
         XCTAssertEqual(store.decide(fingerprint: "", host: "example.org", port: 4871), .withoutIdentity)

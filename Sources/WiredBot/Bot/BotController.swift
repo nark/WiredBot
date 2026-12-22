@@ -702,6 +702,11 @@ public final class BotController: NSObject {
                     + "Not connecting. If the change is expected, remove \(server) from \(store.fileURL.path)")
                 self.identityRefused = true
                 return false
+            case .unreadable:
+                BotLogger.error("Cannot read \(store.fileURL.path): the identity of \(server) cannot be checked. "
+                    + "Not connecting. Repair or remove the file, then restart the bot.")
+                self.identityRefused = true
+                return false
             }
         }
 
@@ -716,6 +721,9 @@ public final class BotController: NSObject {
             case .refused:
                 BotLogger.error("The post-quantum identity of \(server) has changed\(fingerprint == nil ? " (it shows none)" : ""). "
                     + "Not connecting. If the change is expected, remove \(server)#pq from \(store.fileURL.path)")
+                self.identityRefused = true
+                return false
+            case .unreadable:
                 self.identityRefused = true
                 return false
             }
