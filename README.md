@@ -28,6 +28,7 @@ Wired Bot is part of the Wired 3 suite, with the server and library ([WiredSwift
    - [llm](#llm)
    - [behavior](#behavior)
    - [memory](#memory)
+   - [boardHelp](#boardhelp)
    - [triggers](#triggers)
    - [daemon](#daemon)
 5. [LLM Providers](#llm-providers)
@@ -350,6 +351,99 @@ Whose conversation a context belongs to, and whether it outlives the bot.
 With `persist` on, the file holds what people told the bot, private messages included. It is readable by the bot's system account only (mode 0600). Tell your users the bot remembers, and how to make it forget.
 
 A conversation tied to a connection is dropped when the user leaves and when the bot reconnects: the server gives connection numbers again to the next comers.
+
+---
+
+### `boardHelp`
+
+The bot can answer people who ask for help on the boards. **Off by default.** Turned on, it publishes answers by itself, which everybody can read and nobody checks first. Each question costs at least one call to the model, even when the bot decides to say nothing, and the text of the thread leaves for the model's provider.
+
+The bot answers from what you wrote in `identity.identityPreamble`, `llm.systemPrompt` and `boardHelp.instructions`. Put there what it should know, with the addresses it may give: an answer with any other address is thrown away.
+
+What happens to a question:
+
+1. A thread is started on one of the `boards`. The bot waits `waitSeconds`. If anybody but the author has answered by then, it stays silent.
+2. The model reads the thread and decides: answer, ask for what is missing, or say nothing. In doubt, or when its reply is not in the expected form, nothing is posted.
+3. The answer is checked (addresses, length, secrets), the thread is read again, and the answer is posted if nobody has answered meanwhile.
+4. After that the bot is silent in this thread, unless a post calls it by its nick.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | Answer questions on the boards. |
+| `boards` | [string] | `[]` | Boards where the bot answers new threads, by full path (`"Help/Mac"`). A board does not include those under it. Threads posted before a board was added here are never answered. |
+| `answerMentions` | bool | `true` | Answer a post that has the bot's nick in it, as a word of its own. Quoted lines and code do not count. With a nick people write for other reasons, such as `WiredBot`, turn it off. |
+| `mentionScope` | string | `"helpBoards"` | Where: `"helpBoards"` (only on `boards`), `"list"` (also on `mentionBoards`), `"all"` (every board the bot can write on). |
+| `mentionBoards` | [string] | `[]` | Boards for `"list"`. |
+| `waitSeconds` | float | `300` | How long people have to answer first. |
+| `mentionWaitSeconds` | float | `20` | The same, for a post that calls the bot. |
+| `maxAnswersPerThread` | int | `3` | Posts of the bot in one thread, calls included. |
+| `maxThreadAgeHours` | float | `24` | An older thread is left alone, unless the bot is called there. |
+| `maxMentionThreadAgeDays` | float | `30` | An older thread is left alone even then. |
+| `catchUp` | bool | `true` | On connecting, look at the threads posted while the bot was away. Calls missed in replies are not looked for. |
+| `catchUpLimit` | int | `3` | How many of them at most, the most recent ones. |
+| `instructions` | string | `""` | Added to the introduction and system prompt, for the boards only. |
+| `minimumConfidence` | string | `"high"` | What the model must say of its own confidence for an answer to be posted: `"high"` or `"medium"`. |
+| `askForDetails` | bool | `true` | The bot may ask for the version, the system or the exact message. |
+| `allowMarkdown` | bool | `true` | Bold, code and short lists. |
+| `closingLine` | string | `"— {bot}, the bot around here. If I got it wrong, just say so."` | Ends every answer, so that nobody takes the bot for a person. Left empty, the built-in line is used. |
+| `closingLines` | object | French and German | The same in other languages, by two-letter code: `{ "fr": "…" }`. |
+| `maxAnswerLength` | int | `1200` | Longest post, closing line included (characters). |
+| `maxQuestionLength` | int | `6000` | What the model is given of a thread at most (characters). |
+| `maxAnswersPerHour` | int | `4` | |
+| `maxAnswersPerDay` | int | `15` | |
+| `maxAnswersPerPersonPerDay` | int | `3` | A person is counted under their nick, and under their account when the bot knows it. |
+| `minSecondsBetweenAnswers` | float | `60` | |
+| `maxModelCallsPerHour` | int | `10` | Calls count even when nothing is posted, or when they fail. |
+| `maxModelCallsPerDay` | int | `40` | |
+| `maxModelCallsPerPersonPerDay` | int | `6` | |
+| `maxAttempts` | int | `2` | Calls for one question: more than one only when the model fails, or when the question changes meanwhile. |
+| `ignoredBoards` | [string] | `[]` | The bot never writes there, not even when called. |
+| `ignoredSubjects` | [string] | `[]` | A thread with one of these texts in its subject is ignored. With a `*`, the whole subject must match: `"Wired * is out"`. |
+| `ignoredNicks` | [string] | `[]` | Names shown with a post. Anybody can take any nick: everybody who uses it is ignored. `behavior.ignoredNicks` applies too. |
+| `ignoredAccounts` | [string] | `[]` | Logins, whatever the nick they post under. Needs the *view events* privilege, see below. |
+| `ignoreOtherBots` | bool | `true` | Leave alone people connected with a WiredBot. Add other bots to `ignoredNicks`. |
+| `controlAccounts` | [string] | `[]` | Accounts that may pause and resume the answers. |
+| `controlCommand` | string | `"!boards"` | Followed by `pause`, `resume` or `status`, in chat or in private. |
+| `alertAccount` | string | `""` | Account told in private when somebody may need a person. Empty: nobody. |
+| `maxAlertsPerDay` | int | `5` | |
+
+The limits are kept whatever the model says, and after a restart too. `0` means none at all, never "without limit". A value out of range is brought back to the nearest one accepted, and the log says so.
+
+**Nick or account.** The server gives the nick of whoever wrote a thread, not their account. To leave announcements alone when they are signed with your own nick, ignore their board or the form of their subject; ignoring the nick would ignore you too. `ignoredAccounts` works only when the bot's account has the *view events* privilege: the server's events do name the account, along with everybody's logins and addresses, so grant it only if you already do for uploads. It does not apply to threads posted while the bot was away.
+
+**Orders.** `controlAccounts` are checked with the server each time, whatever the nick; `guest` and `memory.sharedAccounts` are never accepted. A pause takes effect at once, survives a restart, and what is posted meanwhile is left to people. The Mac application has the same button.
+
+**Telling somebody.** `alertAccount` gets a private message when the account is seen in one of the bot's chats, otherwise a message the server keeps, encrypted, until that account connects. That account must have connected before with a client that receives them, such as Wired Client.
+
+**Privileges of the bot's account:**
+
+| For | Privilege |
+|---|---|
+| Answering | *read boards* and *add posts*, and the right to write on each board |
+| `controlAccounts`, counting by account, recognizing other bots | *get user info* |
+| `alertAccount` | *send messages*, and *send offline messages* when that person is away |
+| `ignoredAccounts` | *view events* |
+
+It needs no right to edit, move or delete, and never does. The account must be the bot's own: on `guest` or a shared account the bot could not tell its posts from other people's, and answers nothing.
+
+What was already dealt with is kept in `<config name>.boards.json` beside the configuration, or in the state folder, readable by the bot only (mode 0600). If that file cannot be read, nothing is answered.
+
+A small server with one board for help:
+
+```json
+"boardHelp": {
+  "enabled": true,
+  "boards": ["Help"],
+  "ignoredBoards": ["Announcements"],
+  "waitSeconds": 600,
+  "maxAnswersPerHour": 3,
+  "maxAnswersPerDay": 10,
+  "maxModelCallsPerHour": 6,
+  "maxModelCallsPerDay": 20,
+  "controlAccounts": ["admin"],
+  "alertAccount": "admin"
+}
+```
 
 ---
 
@@ -768,7 +862,7 @@ The unit runs the bot in the foreground (`Type=simple`, `--foreground`) and give
 | Folder | Holds |
 |---|---|
 | `/etc/wiredbot` | The configuration. The service only reads it: keep `wiredbot.json` owned by root, group `wiredbot`, mode 0640. |
-| `/var/lib/wiredbot` | What the bot writes (`--state-dir`): known servers, conversations when memory is on, status. |
+| `/var/lib/wiredbot` | What the bot writes (`--state-dir`): known servers, conversations when memory is on, what was answered on the boards, status. |
 | `/var/log/wiredbot` | The log, when `daemon.logFile` points there. With `logFile` set to `null`, the log goes to the journal (`journalctl -u wiredbot`). |
 | `/run/wiredbot` | The PID file, when `daemon.pidFile` points there. systemd does not need it. |
 
@@ -778,7 +872,7 @@ The unit hides `/tmp` and makes the rest of the system read-only for the service
 
 ## The Mac application
 
-Wired Bot is a menu bar application. It installs the daemon as a service of your account, edits the configuration in a window (Server, Identity, Model, Behavior, Memory, Triggers), shows the bot's activity live and lets you speak in its place. Build it with `Scripts/build-wired-bot-app.sh release`.
+Wired Bot is a menu bar application. It installs the daemon as a service of your account, edits the configuration in a window (Server, Identity, Model, Behavior, Memory, Boards, Triggers), shows the bot's activity live and lets you speak in its place. Build it with `Scripts/build-wired-bot-app.sh release`.
 
 Documentation: https://wired.read-write.fr/docs/bot/mac-app/
 
@@ -795,7 +889,7 @@ Also check `server.specPath` in the config.
 **Connection refused**
 - Check the URL (`wired://login:password@host:port`)
 - The account must exist on the server and have connection privileges
-- For one conversation per account the bot's account needs *get user info*; to announce uploads it needs *view events*
+- For one conversation per account the bot's account needs *get user info*; to announce uploads it needs *view events*; to answer on the boards, *read boards* and *add posts*
 - Port 4871 must be open (firewall, NAT)
 
 **LLM not responding**

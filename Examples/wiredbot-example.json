@@ -36,6 +36,21 @@
     "ignoredNicks": [],
     "mentionKeywords": ["!bot", "@bot"]
   },
+  "boardHelp": {
+    "enabled": false,
+    "boards": [],
+    "answerMentions": true,
+    "mentionScope": "helpBoards",
+    "waitSeconds": 300,
+    "maxAnswersPerHour": 4,
+    "maxAnswersPerDay": 15,
+    "maxModelCallsPerHour": 10,
+    "maxModelCallsPerDay": 40,
+    "ignoredBoards": [],
+    "ignoredSubjects": [],
+    "controlAccounts": [],
+    "alertAccount": ""
+  },
   "triggers": [
     {
       "name": "ping",
