@@ -2,36 +2,84 @@
 
 All notable changes to WiredBot are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.25+51] - 2026-12-23
 
-## [Unreleased]
+### Bug Fixes
+- The RPM package installs on Fedora and sets up the bot ([`e26a531`](https://github.com/nark/WiredBot/commit/e26a53154d151e5868e11d6e2b596a46545012fd))
 
-Work in progress for beta 25.
+- A subscription is announced once the server grants it, and a refusal says which privilege is missing ([`2da02d3`](https://github.com/nark/WiredBot/commit/2da02d3d4bb8239d0b6eab12140ce9fe5fefd0d5))
 
-**Upgrade the server first:** the bot is a client. Servers up to beta 23 only
-accept clients of the very same protocol version, so upgrade the server to
-beta 24 or later before updating the bot.
+- The identities of a server are judged by WiredSwift, and every refusal is explained ([`5bfd129`](https://github.com/nark/WiredBot/commit/5bfd1299d83fd0a19683d35a3690e097370db45c))
 
-### Mac application
+- An unreadable file of server identities accepts nobody ([`e4fa1ef`](https://github.com/nark/WiredBot/commit/e4fa1ef9528fea37bbdfb23be93128b84e37cf5b))
 
-- A new interface, with a Live pane that shows what the bot hears and says and
-  lets you speak in its place.
-- A Memory pane for the conversation settings.
+- An update of the bot also updates its protocol definition ([`514da68`](https://github.com/nark/WiredBot/commit/514da68e532c2eb95157f2ea6fe7b3d97dd9330c))
 
-### Bot
+- A short log starts at the top, and its last line is no longer cut ([`f3caa8c`](https://github.com/nark/WiredBot/commit/f3caa8c37b71999a70cc1641816382ee43933412))
 
-- Conversations follow the account, and can be kept on disk; a command makes
-  the bot forget them.
-- Images, and PDF and text files, can be given to the model.
-- New event types and built-in triggers (kicks, bans, disconnections, topic
-  changes, the bot joining a chat).
-- A setting lets the bot format its replies with light Markdown.
-- A long reply is posted in several messages.
-- The bot remembers the identity of the server and refuses any other.
-- Post-quantum key exchange and server identity (P7 1.5).
+- The log file lasts a day or 10 MB, not a minute ([`f0fbca2`](https://github.com/nark/WiredBot/commit/f0fbca2bb1b8ffb136c6835524e7ad11383e69ee))
 
-## [3.0-beta.24+50] - 2026-05-05
+- The application is stamped with the SDK it was built with, so macOS gives it the current window style ([`09862c1`](https://github.com/nark/WiredBot/commit/09862c1930d3d80602329d6d6f1e6e00439c9951))
 
-No change to the bot's own code in this release.
+- Uninstalling stays uninstalled, saving no longer creates a launch agent, and provider aliases are understood ([`8987bc0`](https://github.com/nark/WiredBot/commit/8987bc000651ce5680673c3da96a9419fd56d081))
+
+- A board reply can be announced and summarised, the model no longer receives the command word, and the dead idleTimeout key is gone ([`6d8f9cb`](https://github.com/nark/WiredBot/commit/6d8f9cbe5f19d11ec377f2ba1546a6ce7364e54a))
+
+- The Linux service uses standard folders, and the bot gets its licence and policy documents ([`cfb59a8`](https://github.com/nark/WiredBot/commit/cfb59a8c7cfd29f7e2746f175caf8c25019a8986))
+
+- The server password is no longer written to the log at startup ([`8df8fd1`](https://github.com/nark/WiredBot/commit/8df8fd10177f6faee2aa6ca6f6fe200cb38fffa9))
+
+- Nothing cached on disk, and a real check of the Anthropic key and model ([`cb0072d`](https://github.com/nark/WiredBot/commit/cb0072d2dfabc5b85c6f2edc7f7efc9645cfa9a1))
+
+- The window opens at launch, the Live and Logs panes fit it, the others use its width ([`655dd6d`](https://github.com/nark/WiredBot/commit/655dd6de740680918c604f81f6df2483d56f2525))
+
+- The bot's prompt reaches Claude ([`cad49ea`](https://github.com/nark/WiredBot/commit/cad49ea77f04f963aec1e48d3f389403e980243d))
+
+- The model is told the length of a chat message, and a long reply ends on a sentence ([`7cc2201`](https://github.com/nark/WiredBot/commit/7cc2201f3fbd30eb68cb812825fa3d84f9f1eedf))
+
+- The reply limit no longer cuts an Anthropic answer that follows thinking ([`1784a5d`](https://github.com/nark/WiredBot/commit/1784a5d01ff15ee58726c71cdf4c6e79243b5560))
+
+- Read an Anthropic answer that starts with a thinking block ([`af43afe`](https://github.com/nark/WiredBot/commit/af43afe4ccc6e6d996c611c788939b4230b6070a))
+
+- Saving reloads a bot started outside the application; the configuration is for its owner only ([`0bbd7a2`](https://github.com/nark/WiredBot/commit/0bbd7a2fcec9c2ddd170f76ffdff439fdd49d299))
+
+- The LLM pane follows the provider that is selected ([`142c1a6`](https://github.com/nark/WiredBot/commit/142c1a63b3023b0362ddd7ed6cc0489e60829e37))
+
+- A conversation with the bot ends when the user leaves ([`fd43123`](https://github.com/nark/WiredBot/commit/fd431238233fcf07fb59838a3ff7d8cdfd6852de))
+
+- Private messages, upload announcements, and a server that is down at launch ([`10034ac`](https://github.com/nark/WiredBot/commit/10034ace4cd8d9125b4ea6bbb5e2cf2214d61bc4))
+
+- Remember the server identity and refuse any other ([`d6e4c21`](https://github.com/nark/WiredBot/commit/d6e4c2133d6f30d30221714c1a0ca86297de8a4a))
+
+
+### Documentation
+- What to know before installing 3.0 beta 25 ([`1f6c3ae`](https://github.com/nark/WiredBot/commit/1f6c3aefe7f5047edbf0fc43c66844ffa33c0a5b))
+
+- README brought up to date with beta 25 ([`76fce0c`](https://github.com/nark/WiredBot/commit/76fce0c3ec89d3500c2bed3057e78f1f50cf9a10))
+
+
+### Features
+- The application carries its Help Book and opens it from the Help menu ([`6ea480a`](https://github.com/nark/WiredBot/commit/6ea480a878c1b917d0c9a842c56441ebb2667ca5))
+
+- The window takes the system look of macOS 26, like the client ([`660ac77`](https://github.com/nark/WiredBot/commit/660ac7772393e50ec78997a249d41021bb210351))
+
+- A long reply is posted in several messages, and attached PDF and text files can be read ([`2b85f34`](https://github.com/nark/WiredBot/commit/2b85f340a5ef2f19792b7fd85d888162ea769daa))
+
+- The bot knows where it is and what it just said ([`cc92458`](https://github.com/nark/WiredBot/commit/cc924585674276e0947ff0bf6b6fc3960bc5a27a))
+
+- A new interface, with a live view to drive the bot ([`e003b08`](https://github.com/nark/WiredBot/commit/e003b086f0dcea93b878a4a8d29220d88b55e52c))
+
+- Orders for a running bot, its live state, and attachments the model understands ([`0e315d8`](https://github.com/nark/WiredBot/commit/0e315d8d4621faf77253b837ddb4ac299f22f586))
+
+- A setting lets the bot format its replies with light Markdown ([`99f40a2`](https://github.com/nark/WiredBot/commit/99f40a29e32264e75b023b0632ed95dc1fe9b482))
+
+- The bot publishes its state, and the application shows it ([`6cee3d0`](https://github.com/nark/WiredBot/commit/6cee3d0c72e93363bd401f0e35280ab2fc713d4e))
+
+- A Memory pane for the conversation settings ([`9058de0`](https://github.com/nark/WiredBot/commit/9058de0d8e2535abc56db02b765ac6717addf388))
+
+- Conversations follow the account, and can be kept on disk ([`81dd7d2`](https://github.com/nark/WiredBot/commit/81dd7d2cef54c736435f6c5d03d60ae2a4e1513b))
+
+- Post-quantum server identity, and one reconnection at a time ([`2f78483`](https://github.com/nark/WiredBot/commit/2f78483e68ae9952628da8d0279504d3af215b41))
 
 ## [3.0-beta.23+49] - 2026-05-04
 
