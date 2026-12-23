@@ -34,6 +34,7 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
 
     public func connectionDidReceivePriviledges(connection: Connection, message: P7Message) {
         BotLogger.debug("Privileges received")
+        bot?.handlePrivileges()
     }
 
     public func connectionDidSendMessage(connection: Connection, message: P7Message) {
@@ -44,11 +45,13 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
         guard let bot = bot else { return }
         // The first message of the answer is enough to know that the request was accepted.
         bot.handleAnswer(to: message.uint32(forField: "wired.transaction"), refusal: nil)
+        bot.receiveReply(message)
         route(message: message, connection: connection, bot: bot)
     }
 
     public func connectionDidReceiveError(connection: Connection, message: P7Message) {
         let reason = message.string(forField: "wired.error.string") ?? message.description
+        if bot?.receiveRefusal(message) == true { return }
         // A request that explains its own refusal needs no second line.
         if bot?.handleAnswer(to: message.uint32(forField: "wired.transaction"), refusal: reason) == true { return }
         BotLogger.warning("Server error: \(reason)")
@@ -120,7 +123,12 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
             if let userID = message.uint32(forField: "wired.user.id"),
                let login = message.string(forField: "wired.user.login") {
                 bot.setAccount(login, forUser: userID)
+                bot.setApplication(message.string(forField: "wired.info.application.name"), forUser: userID)
             }
+        // An administrator changed what the bot's account may do.
+        case "wired.account.privileges":
+            connection.privileges = message.parameterKeys.filter { message.bool(forField: $0) != false }
+            bot.handlePrivileges()
         case "wired.chat.user_status", "wired.chat.user_icon":
             bot.userHandler.handleUserStatus(message: message, bot: bot)
 
@@ -132,6 +140,22 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
             // (identified by the presence of the wired.board.post field).
             if message.string(forField: "wired.board.post") != nil {
                 bot.boardHandler.handleNewPost(message: message, bot: bot)
+            } else if let thread = message.uuid(forField: "wired.board.thread"), let subject = message.string(forField: "wired.board.subject") {
+                bot.boardHelp.threadEdited(thread.lowercased(), subject: subject)
+            }
+        case "wired.board.thread_moved":
+            if let thread = message.uuid(forField: "wired.board.thread"), let board = message.string(forField: "wired.board.new_board") {
+                bot.boardHelp.threadMoved(thread.lowercased(), to: board)
+            }
+        case "wired.board.thread_deleted":
+            if let thread = message.uuid(forField: "wired.board.thread") { bot.boardHelp.threadDeleted(thread.lowercased()) }
+        case "wired.board.board_added", "wired.board.board_info_changed":
+            if let board = BotController.boardAccess(from: message) { bot.boardHelp.boardChanged(board) }
+        case "wired.board.board_deleted":
+            if let board = message.string(forField: "wired.board.board") { bot.boardHelp.boardDeleted(board) }
+        case "wired.board.board_renamed", "wired.board.board_moved":
+            if let old = message.string(forField: "wired.board.board"), let new = message.string(forField: "wired.board.new_board") {
+                bot.boardHelp.boardRenamed(old, to: new)
             }
         case "wired.board.reaction_added":
             bot.boardHandler.handleReactionAdded(message: message, bot: bot)

@@ -40,8 +40,8 @@ public final class BotController: NSObject {
     public let boardHandler: BoardEventHandler = BoardEventHandler()
 
     // MARK: Private state
-    private var connection: Connection?
-    private var spec: P7Spec?
+    private(set) var connection: Connection?
+    private(set) var spec: P7Spec?
     private var eventDispatcher: EventDispatcher!
     private var isRunning: Bool = false
     private var reconnectAttempts: Int = 0
@@ -61,6 +61,14 @@ public final class BotController: NSObject {
     /// What to do with the answer to a request, by transaction.
     private var awaitedAnswers: [UInt32: (String?) -> Void] = [:]
     private let answersLock = NSLock()
+    /// The same for answers made of several messages (see `request`). Main queue only.
+    var awaitedReplies: [UInt32: AwaitedReply] = [:]
+    /// Answers on the boards; made on first use, since it needs the bot itself.
+    private(set) lazy var boardHelp: BoardHelpService = makeBoardHelp(storeURL: boardStoreURL)
+    private let boardStoreURL: URL?
+    /// Connected users whose application is a WiredBot.
+    private var botSessions: Set<UInt32> = []
+    private var subscribedToEvents = false
     /// Set when a server was refused because its identity changed.
     private var identityRefused = false
     private let reconnectLock = NSLock()
@@ -115,14 +123,18 @@ public final class BotController: NSObject {
     /// - Parameter controlDirectory: where the operator leaves orders (see `BotControl`); without
     ///   it the bot takes none.
     /// - Parameter activityURL: where the bot writes what it lately saw and did.
+    /// - Parameter boardStoreURL: where the bot notes what it did on the boards; without it, it
+    ///   forgets it when it stops.
     public init(config: BotConfig, identityStore: KnownServerIdentities? = nil, conversationStoreURL: URL? = nil,
-                statusURL: URL? = nil, controlDirectory: URL? = nil, activityURL: URL? = nil) {
+                statusURL: URL? = nil, controlDirectory: URL? = nil, activityURL: URL? = nil,
+                boardStoreURL: URL? = nil) {
         self.config         = config
         self.statusURL      = statusURL
         self.controlDirectory = controlDirectory
         self.activity       = activityURL.map { BotActivityLog(url: $0) }
         self.identityStore  = identityStore
         self.conversationStoreURL = conversationStoreURL
+        self.boardStoreURL  = boardStoreURL
         self.triggerEngine  = TriggerEngine(triggers: config.triggers)
         self.contextManager = Self.makeContextManager(config: config, storeURL: conversationStoreURL)
         self.llmProvider    = LLMProviderFactory.create(from: config.llm)
@@ -393,7 +405,7 @@ public final class BotController: NSObject {
         liveLock.unlock()
     }
 
-    private func markStatusDirty() {
+    func markStatusDirty() {
         liveLock.lock()
         statusDirty = true
         liveLock.unlock()
@@ -440,6 +452,7 @@ public final class BotController: NSObject {
             if let controlDirectory = self.controlDirectory {
                 for command in BotControl.drain(controlDirectory) { self.perform(command) }
             }
+            self.boardHelp.tick()
             self.liveLock.lock()
             let dirty = self.statusDirty
             self.statusDirty = false
@@ -458,6 +471,13 @@ public final class BotController: NSObject {
             BotLogger.info("Operator: reconnect")
             record(BotActivity(.system, text: "Reconnecting, as asked by the operator"))
             connection?.disconnect()
+            return
+        }
+        // Obeyed connected or not: a pause must never wait.
+        if command.action == .pauseBoards || command.action == .resumeBoards {
+            BotLogger.info("Operator: \(command.action == .pauseBoards ? "pause" : "resume") the answers on the boards")
+            _ = boardHelp.perform(command.action == .pauseBoards ? .pause : .resume)
+            markStatusDirty()
             return
         }
         guard let connection, let spec, connection.isConnected() else {
@@ -505,7 +525,7 @@ public final class BotController: NSObject {
             _ = connection.send(message: message)
             noteLeft(chat: chatID)
             record(BotActivity(.system, chat: chatID, text: "Left \(name(ofChat: chatID))"))
-        case .reconnect:
+        case .reconnect, .pauseBoards, .resumeBoards:
             break
         }
         markStatusDirty()
@@ -523,6 +543,25 @@ public final class BotController: NSObject {
     public func setAccount(_ login: String, forUser userID: UInt32) {
         accountLock.lock(); defer { accountLock.unlock() }
         accountBySession[userID] = login
+    }
+
+    /// Records whether a connected user is another WiredBot, learnt from `wired.user.info`.
+    func setApplication(_ name: String?, forUser userID: UInt32) {
+        accountLock.lock(); defer { accountLock.unlock() }
+        if name == applicationInfo.name { botSessions.insert(userID) } else { botSessions.remove(userID) }
+    }
+
+    /// Who is in the bot's chats under `nick`, capitals aside.
+    func people(named nick: String) -> [PresentPerson] {
+        let ids = Set(channelUsers.values.flatMap { $0.filter { $0.value.compare(nick, options: .caseInsensitive) == .orderedSame }.keys })
+        accountLock.lock(); defer { accountLock.unlock() }
+        return ids.sorted().map { PresentPerson(userID: $0, account: accountBySession[$0], isBot: botSessions.contains($0)) }
+    }
+
+    func connectedUser(withAccount account: String) -> UInt32? {
+        let present = Set(channelUsers.values.flatMap(\.keys))
+        accountLock.lock(); defer { accountLock.unlock() }
+        return accountBySession.first { $0.value == account && present.contains($0.key) }?.key
     }
 
     /// Who a conversation belongs to: the account when it is known and personal, otherwise
@@ -543,7 +582,7 @@ public final class BotController: NSObject {
 
     /// Asks the server which account a user is logged in with.
     private func requestAccount(ofUser userID: UInt32) {
-        guard config.memory.byAccount, let connection, let spec, connection.isConnected() else { return }
+        guard config.memory.byAccount || config.boardHelp.enabled, let connection, let spec, connection.isConnected() else { return }
         accountLock.lock()
         let wanted = !accountsRefused && accountBySession[userID] == nil && !accountRequested.contains(userID)
         if wanted { accountRequested.insert(userID) }
@@ -663,6 +702,7 @@ public final class BotController: NSObject {
         status.started = started
         status.provider = config.llm.provider
         status.model = config.llm.model
+        status.boardHelp = boardHelp.status
         if status.state == .connected {
             status.serverName = connection?.serverInfo?.serverName
             let ids = Set(chatNames.keys).union(joinedChats).union(config.server.channels)
@@ -673,6 +713,7 @@ public final class BotController: NSObject {
                 return BotStatus.Chat(id: id, name: name(ofChat: id), joined: joinedChats.contains(id),
                                       topic: chatTopics[id], users: joinedChats.contains(id) ? users : [])
             }
+            status.boards = boardHelp.boards
         }
         status.write(to: statusURL)
     }
@@ -693,6 +734,9 @@ public final class BotController: NSObject {
 
         applyLiveIdentityIfNeeded(old: oldConfig.identity, new: newConfig.identity)
         joinNewChannels(old: oldConfig.server.channels, new: newConfig.server.channels)
+
+        boardHelp.apply(currentBoardHelpSettings())
+        subscribeToEventsIfNeeded()
 
         if oldConfig.server.url != newConfig.server.url || oldConfig.server.specPath != newConfig.server.specPath {
             BotLogger.warning("Server URL/spec changes are saved but require reconnect to take effect")
@@ -827,6 +871,7 @@ public final class BotController: NSObject {
         chatTopics.removeAll()
         record(BotActivity(.system, text: "Connected to \(connection.serverInfo?.serverName ?? connection.URI) as \(config.identity.nick)"))
         publish(.connected)
+        loseReplies()
         // User numbers belong to a server session: after a reconnection the same number may be
         // somebody else, who must not inherit a conversation.
         // Conversations kept per account are not concerned.
@@ -835,6 +880,7 @@ public final class BotController: NSObject {
         accountLock.lock()
         accountBySession.removeAll()
         accountRequested.removeAll()
+        botSessions.removeAll()
         accountsRefused = false
         accountLock.unlock()
         // Transactions are counted again from the start on a new connection.
@@ -860,19 +906,33 @@ public final class BotController: NSObject {
                 }
             }
 
-            // File uploads are only known through the server's event stream, which the
-            // account must be allowed to read ("view events" privilege).
-            if triggerEngine.hasEnabledTrigger(forEventType: "file_uploaded") {
-                send(P7Message(withName: "wired.event.subscribe", spec: spec), on: connection) { refusal in
-                    if let refusal {
-                        BotLogger.warning("Not subscribed to server events (\(refusal)): uploads will not be announced. "
-                            + "The bot's account needs the \"view events\" privilege.")
-                    } else {
-                        BotLogger.info("Subscribed to server events, to announce uploads")
-                    }
-                }
+            subscribedToEvents = false
+            subscribeToEventsIfNeeded()
+        }
+    }
+
+    /// File uploads, and the account that wrote on a board, are only known through the server's
+    /// event stream, which the account must be allowed to read ("view events").
+    private func subscribeToEventsIfNeeded() {
+        let wanted = triggerEngine.hasEnabledTrigger(forEventType: "file_uploaded")
+            || (config.boardHelp.enabled && !config.boardHelp.ignoredAccounts.isEmpty)
+        guard wanted, !subscribedToEvents, let connection, let spec, connection.isConnected() else { return }
+        subscribedToEvents = true
+        send(P7Message(withName: "wired.event.subscribe", spec: spec), on: connection) { [weak self] refusal in
+            if let refusal {
+                self?.subscribedToEvents = false
+                BotLogger.warning("Not subscribed to server events (\(refusal)): uploads will not be announced, nor accounts ignored on "
+                    + "the boards. The bot's account needs the \"view events\" privilege.")
+            } else {
+                BotLogger.info("Subscribed to server events")
             }
         }
+    }
+
+    /// The bot knows what its account may do: at login, and when an administrator changes it.
+    func handlePrivileges() {
+        boardHelp.apply(currentBoardHelpSettings())
+        boardHelp.connect()
     }
 
     /// - Parameter connection: the connection that reports the loss; a report from a connection
@@ -889,6 +949,8 @@ public final class BotController: NSObject {
         DispatchQueue.main.async { [weak self] in
             self?.joinedChats.removeAll()
             self?.channelUsers.removeAll()
+            self?.boardHelp.disconnect()
+            self?.loseReplies()
         }
         publish(identityRefused ? .refused : .disconnected)
 
@@ -1216,10 +1278,11 @@ public final class BotController: NSObject {
         }
     }
 
-    private func buildSystemPrompt() -> String {
+    /// Who the bot is and what it knows, in the owner's words: the part of the prompt that is the
+    /// same wherever the bot speaks.
+    func identityPrompt() -> String {
         let id  = config.identity
         let llm = config.llm
-        let beh = config.behavior
         let serverName = connection?.serverInfo?.serverName ?? ""
 
         // ── Identity preamble ──────────────────────────────────────────────────
@@ -1261,6 +1324,12 @@ public final class BotController: NSObject {
         // ── User-defined system prompt (personality, tone, extra instructions) ──
         var parts = [preamble]
         if !llm.systemPrompt.isEmpty { parts.append(llm.systemPrompt) }
+        return parts.joined(separator: "\n")
+    }
+
+    private func buildSystemPrompt() -> String {
+        let beh = config.behavior
+        var parts = [identityPrompt()]
         // Chat context uses "nick: message" format so the LLM knows who is speaking.
         // Explicitly forbid it from echoing that format back in responses.
         parts.append("IMPORTANT: Never start your responses with a nick prefix like \"Name:\" or \"Name: \". Reply directly without any name prefix.")
@@ -1381,6 +1450,7 @@ public final class BotController: NSObject {
             accountLock.lock()
             accountBySession.removeValue(forKey: userID)
             accountRequested.remove(userID)
+            botSessions.remove(userID)
             accountLock.unlock()
         }
     }

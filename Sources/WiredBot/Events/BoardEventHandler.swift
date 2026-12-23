@@ -13,6 +13,7 @@ public final class BoardEventHandler {
         let board = message.string(forField: "wired.board.board") ?? "Board"
 
         BotLogger.info("New thread '\(subject)' by \(nick) in \(board)")
+        if let thread = BotController.threadSummary(from: message) { bot.boardHelp.threadAdded(thread) }
 
         let matches = bot.triggerEngine.matchBoardEvents(
             eventType: "thread_added", subject: subject, text: "", nick: nick, board: board)
@@ -48,6 +49,12 @@ public final class BoardEventHandler {
         let userID  = message.uint32(forField: "wired.user.id")      ?? 0
 
         BotLogger.info("New reply by \(nick) in '\(subject)' [\(board)]")
+        if let thread = message.uuid(forField: "wired.board.thread")?.lowercased(),
+           let post = BotController.boardPost(from: message, limit: bot.config.boardHelp.normalized().maxQuestionLength) {
+            // The bot does not announce, summarize or discuss what it just wrote itself.
+            if bot.config.boardHelp.enabled, post.isOwn { return }
+            bot.boardHelp.postAdded(post, thread: thread, board: board, subject: subject)
+        }
 
         let matches = bot.triggerEngine.matchBoardEvents(
             eventType: "thread_changed", subject: subject, text: text, nick: nick, board: board)

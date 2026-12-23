@@ -11,6 +11,7 @@ public struct BotConfig: Codable, Equatable {
     public var llm: LLMConfig
     public var behavior: BehaviorConfig
     public var memory: MemoryConfig
+    public var boardHelp: BoardHelpConfig
     public var triggers: [TriggerConfig]
     public var daemon: DaemonConfig
 
@@ -20,12 +21,13 @@ public struct BotConfig: Codable, Equatable {
         llm      = LLMConfig()
         behavior = BehaviorConfig()
         memory   = MemoryConfig()
+        boardHelp = BoardHelpConfig()
         triggers = TriggerConfig.defaults
         daemon   = DaemonConfig()
     }
 
     enum CodingKeys: String, CodingKey {
-        case server, identity, llm, behavior, memory, triggers, daemon
+        case server, identity, llm, behavior, memory, boardHelp, triggers, daemon
     }
 
     public init(from decoder: Decoder) throws {
@@ -35,6 +37,7 @@ public struct BotConfig: Codable, Equatable {
         llm      = try c.decodeIfPresent(LLMConfig.self, forKey: .llm)      ?? LLMConfig()
         behavior = try c.decodeIfPresent(BehaviorConfig.self, forKey: .behavior) ?? BehaviorConfig()
         memory   = try c.decodeIfPresent(MemoryConfig.self, forKey: .memory)   ?? MemoryConfig()
+        boardHelp = try c.decodeIfPresent(BoardHelpConfig.self, forKey: .boardHelp) ?? BoardHelpConfig()
         daemon   = try c.decodeIfPresent(DaemonConfig.self, forKey: .daemon)   ?? DaemonConfig()
 
         var decodedTriggers = try c.decodeIfPresent([TriggerConfig].self, forKey: .triggers)

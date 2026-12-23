@@ -18,13 +18,15 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/nark/WiredSwift", .branch("main")),
-        .package(url: "https://github.com/apple/swift-argument-parser", from: "0.4.0")
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "0.4.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")
     ],
     targets: [
         .target(
             name: "WiredBotCore",
             dependencies: [
-                .product(name: "WiredSwift", package: "WiredSwift")
+                .product(name: "WiredSwift", package: "WiredSwift"),
+                .product(name: "Crypto", package: "swift-crypto")
             ],
             path: "Sources/WiredBot"
         ),

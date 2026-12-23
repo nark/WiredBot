@@ -36,6 +36,8 @@ public final class ChatEventHandler {
             return
         }
 
+        if bot.handleBoardCommand(text, userID: userID, reply: { [weak bot] in bot?.sendChat($0, to: chatID) }) { return }
+
         // Always feed the passive buffer (enables spontaneous interjection)
         bot.trackMessage(nick: nick, text: text, chatID: chatID)
 
@@ -107,6 +109,8 @@ public final class ChatEventHandler {
             bot.sendPrivate(bot.config.memory.forgetReply, to: userID)
             return
         }
+
+        if bot.handleBoardCommand(text, userID: userID, reply: { [weak bot] in bot?.sendPrivate($0, to: userID) }) { return }
 
         if let match = bot.triggerEngine.match(input: text, nick: nick, chatID: 0, isPrivate: true) {
             bot.count { $0.triggersFired += 1 }

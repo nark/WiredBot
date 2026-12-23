@@ -110,7 +110,9 @@ struct RunCommand: ParsableCommand {
                                     URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".conversations.json"),
                                 statusURL: BotStatus.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)),
                                 controlDirectory: BotControl.directory(forConfigAt: URL(fileURLWithPath: stateBase)),
-                                activityURL: BotActivityLog.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)))
+                                activityURL: BotActivityLog.fileURL(forConfigAt: URL(fileURLWithPath: stateBase)),
+                                boardStoreURL: URL(fileURLWithPath:
+                                    URL(fileURLWithPath: stateBase).deletingPathExtension().path + ".boards.json"))
         let configPath = config
         let verboseEnabled = verbose
 
@@ -138,6 +140,10 @@ struct RunCommand: ParsableCommand {
         BotLogger.info("Nick      : \(botConfig.identity.nick)")
         BotLogger.info("LLM       : \(botConfig.llm.provider) / \(botConfig.llm.model)")
         BotLogger.info("Channels  : \(botConfig.server.channels)")
+        BotLogger.info("Boards    : \(botConfig.boardHelp.enabled ? "answers questions" : "off")")
+        for problem in botConfig.boardHelp.problems(sharedAccounts: botConfig.memory.sharedAccounts) {
+            BotLogger.warning("boardHelp: \(problem)")
+        }
 
         do {
             try bot.start(specPath: specPath)

@@ -26,6 +26,8 @@ public struct BotCommand: Codable, Equatable {
         case join, leave
         /// Drop the connection and connect again.
         case reconnect
+        /// Stop answering on the boards, or start again.
+        case pauseBoards, resumeBoards
     }
 
     public var action: Action

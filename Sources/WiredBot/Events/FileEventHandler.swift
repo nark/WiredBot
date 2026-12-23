@@ -9,9 +9,17 @@ public final class FileEventHandler {
     /// `wired.event.transfer.completed_file_upload` and `…completed_directory_upload`.
     private static let uploadEvents: Set<UInt32> = [55, 56]
 
-    /// An entry of the server's event stream. Only finished uploads are used; the rest
+    /// An entry of the server's event stream. Only finished uploads, and who writes on
+    /// the boards when accounts are to be ignored there, are used; the rest
     /// (logins, addresses, administration) is ignored and never logged.
     public func handleEvent(message: P7Message, bot: BotController) {
+        if let code = message.enumeration(forField: "wired.event.event"), let event = WiredServerEvent(rawValue: code),
+           event == .boardAddedThread || event == .boardAddedPost,
+           let parameters = message.stringList(forField: "wired.event.parameters"), parameters.count >= 2 {
+            bot.boardHelp.written(isReply: event == .boardAddedPost, account: message.string(forField: "wired.user.login") ?? "",
+                                  nick: message.string(forField: "wired.user.nick") ?? "", subject: parameters[0], board: parameters[1])
+            return
+        }
         guard
             let event = message.enumeration(forField: "wired.event.event"),
             Self.uploadEvents.contains(event),

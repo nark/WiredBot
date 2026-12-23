@@ -29,6 +29,29 @@ public struct BotStatus: Codable, Equatable {
     /// The public chats of the server, with who is in those the bot has joined.
     public var chats: [Chat]?
     public var counters: Counters?
+    /// The boards the bot's account can read.
+    public var boards: [BoardAccess]?
+    public var boardHelp: BoardHelp?
+
+    /// How the answers on the boards are doing.
+    public struct BoardHelp: Codable, Equatable {
+        public var enabled: Bool
+        public var paused: Bool
+        public var waiting: Int
+        public var answersToday: Int
+        public var callsToday: Int
+        /// What keeps the bot from answering, in words.
+        public var problems: [String]
+
+        public init(enabled: Bool, paused: Bool, waiting: Int, answersToday: Int, callsToday: Int, problems: [String]) {
+            self.enabled = enabled
+            self.paused = paused
+            self.waiting = waiting
+            self.answersToday = answersToday
+            self.callsToday = callsToday
+            self.problems = problems
+        }
+    }
 
     public struct Chat: Codable, Equatable, Identifiable {
         public var id: UInt32
