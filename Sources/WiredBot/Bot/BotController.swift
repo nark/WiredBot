@@ -69,6 +69,7 @@ public final class BotController: NSObject {
     /// Connected users whose application is a WiredBot.
     private var botSessions: Set<UInt32> = []
     private var subscribedToEvents = false
+    private var subscribedToBoards = false
     /// Set when a server was refused because its identity changed.
     private var identityRefused = false
     private let reconnectLock = NSLock()
@@ -896,18 +897,25 @@ public final class BotController: NSObject {
         if let spec = self.spec {
             // The names of the public chats, for the operator.
             _ = connection.send(message: P7Message(withName: "wired.chat.get_chats", spec: spec))
-            let sub = P7Message(withName: "wired.board.subscribe_boards", spec: spec)
-            send(sub, on: connection) { refusal in
-                if let refusal {
-                    BotLogger.warning("Not subscribed to the boards (\(refusal)): new threads and replies will not be seen. "
-                        + "The bot's account needs the \"read boards\" privilege.")
-                } else {
-                    BotLogger.info("Subscribed to the boards")
-                }
-            }
-
+            subscribedToBoards = false
+            subscribeToBoardsIfNeeded()
             subscribedToEvents = false
             subscribeToEventsIfNeeded()
+        }
+    }
+
+    /// Asked at login, and again if it was refused, once the account is given the privilege.
+    private func subscribeToBoardsIfNeeded() {
+        guard !subscribedToBoards, let connection, let spec, connection.isConnected() else { return }
+        subscribedToBoards = true
+        send(P7Message(withName: "wired.board.subscribe_boards", spec: spec), on: connection) { [weak self] refusal in
+            if let refusal {
+                self?.subscribedToBoards = false
+                BotLogger.warning("Not subscribed to the boards (\(refusal)): new threads and replies will not be seen. "
+                    + "The bot's account needs the \"read boards\" privilege.")
+            } else {
+                BotLogger.info("Subscribed to the boards")
+            }
         }
     }
 
@@ -933,6 +941,12 @@ public final class BotController: NSObject {
     func handlePrivileges() {
         boardHelp.apply(currentBoardHelpSettings())
         boardHelp.connect()
+    }
+
+    /// The server ends a subscription along with the privilege it needs.
+    func subscribeAgain(hasBoards: Bool, hasEvents: Bool) {
+        if hasBoards { subscribeToBoardsIfNeeded() } else { subscribedToBoards = false }
+        if hasEvents { subscribeToEventsIfNeeded() } else { subscribedToEvents = false }
     }
 
     /// - Parameter connection: the connection that reports the loss; a report from a connection

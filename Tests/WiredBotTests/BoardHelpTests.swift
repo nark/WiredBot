@@ -771,6 +771,11 @@ final class BoardHelpTests: XCTestCase {
     func testPrivilegesAndSharedAccountAreExplained() {
         server.privileges = []
         XCTAssertEqual(make(help()).problems.count, 2)
+        server.privileges = ["wired.account.board.read_boards"]
+        let mute = make(help { $0.waitSeconds = 0 })
+        thread(mute)
+        pass(1, mute)
+        XCTAssertTrue(model.asked.isEmpty)
         server.privileges = ["wired.account.board.read_boards", "wired.account.board.add_posts"]
         let service = make(help { $0.boards = ["Locked", "Nowhere"]; $0.waitSeconds = 0 })
         XCTAssertEqual(service.problems.count, 2)

@@ -223,7 +223,10 @@ final class BoardHelpService {
     }
 
     private func access(to board: String) -> BoardAccess? { boards.first { $0.name == board } }
-    private func canPost(on board: String) -> Bool { access(to: board).map { $0.readable && $0.writable } ?? false }
+    /// No call to the model is made for an answer that could not be posted.
+    private func canPost(on board: String) -> Bool {
+        transport?.hasPrivilege("wired.account.board.add_posts") == true && access(to: board).map { $0.readable && $0.writable } ?? false
+    }
 
     /// The board was added, or the bot's rights on it changed.
     func boardChanged(_ access: BoardAccess) {

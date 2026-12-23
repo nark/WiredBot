@@ -129,6 +129,8 @@ public final class EventDispatcher: NSObject, ConnectionDelegate {
         case "wired.account.privileges":
             connection.privileges = message.parameterKeys.filter { message.bool(forField: $0) != false }
             bot.handlePrivileges()
+            bot.subscribeAgain(hasBoards: connection.hasPrivilege(key: "wired.account.board.read_boards"),
+                               hasEvents: connection.hasPrivilege(key: "wired.account.events.view_events"))
         case "wired.chat.user_status", "wired.chat.user_icon":
             bot.userHandler.handleUserStatus(message: message, bot: bot)
 
