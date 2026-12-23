@@ -2,6 +2,23 @@
 
 All notable changes to WiredBot are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.26+52] - 2026-12-23
+
+### Bug Fixes
+- No model call for an answer that could not be posted, and rights changed while connected count ([`d3444ae`](https://github.com/nark/WiredBot/commit/d3444aec23686bd455bb98f6cd1860156e2a8127))
+
+
+### Documentation
+- What to know before installing 3.0 beta 26 ([`4739e06`](https://github.com/nark/WiredBot/commit/4739e06e6c0a5d6db7f865bde0d1c4f8b6bbcc3f))
+
+- The answers on the boards, their settings and the privileges they need ([`6d7d0cf`](https://github.com/nark/WiredBot/commit/6d7d0cfd29aebb9f614efa92fe193505f510f704))
+
+
+### Features
+- A Boards pane for the answers to questions, with the boards picked in a list ([`ca07c85`](https://github.com/nark/WiredBot/commit/ca07c85143f29788c9bfd3eed4ced30cce512097))
+
+- The bot can answer people who ask for help on the boards ([`1437951`](https://github.com/nark/WiredBot/commit/14379518377d4cac72bcbbd2ca0268246d1fa059))
+
 ## [3.0-beta.25+51] - 2026-12-23
 
 ### Bug Fixes
