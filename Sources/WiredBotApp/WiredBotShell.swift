@@ -188,6 +188,7 @@ struct PaneContainer: View {
         case .llm: LLMPane()
         case .behavior: BehaviorPane()
         case .memory: MemoryPane()
+        case .boards: BoardsPane()
         case .triggers: TriggersPane()
         case .daemon: ServicePane()
         case .logs: LogsPane()
@@ -221,7 +222,7 @@ private struct SidebarIdentity: View {
 
 enum BotSettingsPane: String, CaseIterable, Identifiable {
     case overview, live
-    case server, identity, llm, behavior, memory, triggers
+    case server, identity, llm, behavior, memory, boards, triggers
     case daemon, logs
 
     enum Group: String, CaseIterable, Identifiable {
@@ -237,7 +238,7 @@ enum BotSettingsPane: String, CaseIterable, Identifiable {
         var panes: [BotSettingsPane] {
             switch self {
             case .bot: return [.overview, .live]
-            case .configuration: return [.server, .identity, .llm, .behavior, .memory, .triggers]
+            case .configuration: return [.server, .identity, .llm, .behavior, .memory, .boards, .triggers]
             case .system: return [.daemon, .logs]
             }
         }
@@ -254,6 +255,7 @@ enum BotSettingsPane: String, CaseIterable, Identifiable {
         case .llm: return "Model"
         case .behavior: return "Behavior"
         case .memory: return "Memory"
+        case .boards: return "Boards"
         case .triggers: return "Triggers"
         case .daemon: return "Service"
         case .logs: return "Logs"
@@ -269,6 +271,7 @@ enum BotSettingsPane: String, CaseIterable, Identifiable {
         case .llm: return "brain.head.profile"
         case .behavior: return "switch.2"
         case .memory: return "memorychip"
+        case .boards: return "questionmark.bubble"
         case .triggers: return "bolt"
         case .daemon: return "gearshape.2"
         case .logs: return "doc.text.magnifyingglass"

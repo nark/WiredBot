@@ -69,7 +69,7 @@ enum Snapshots {
             window.contentView = nil
         }
         for pane in BotSettingsPane.allCases {
-            let size = NSSize(width: 820, height: pane.fillsWindow ? 640 : 1100)
+            let size = NSSize(width: 820, height: pane.fillsWindow ? 640 : (pane == .boards ? 3400 : 1100))
             let view = NSHostingView(rootView: SnapshotPane(pane: pane)
                 .frame(width: size.width, height: size.height)
                 .environmentObject(model))
