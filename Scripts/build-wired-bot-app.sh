@@ -117,6 +117,9 @@ chmod 755 "$RESOURCES_DIR/wiredbot"
 
 cp "$WIRED_XML" "$RESOURCES_DIR/wired.xml"
 
+# The licences, opened by the Help menu.
+cp "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_LICENSES.txt" "$RESOURCES_DIR/"
+
 echo "==> Creating app icon"
 rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"
