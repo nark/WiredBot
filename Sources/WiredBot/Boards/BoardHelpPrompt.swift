@@ -154,7 +154,8 @@ enum BoardAnswerCheck {
         let afterScheme = wanted.range(of: "://")?.upperBound ?? wanted.startIndex
         guard let slash = wanted[afterScheme...].firstIndex(of: "/") else { return false }
         let site = String(wanted[..<slash]), path = String(wanted[slash...])
-        guard !path.contains("?"), !path.contains("#"), !path.contains("..") else { return false }
+        // A section ("#…") is fine when the knowledge names that very section: the path is looked for whole.
+        guard !path.contains("?"), !path.contains("..") else { return false }
         return contains(site, in: knowledge) && contains(path, in: knowledge, isPath: true)
     }
 

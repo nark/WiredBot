@@ -347,6 +347,17 @@ final class BoardHelpTests: XCTestCase {
         }
     }
 
+    /// Pollux had the right answer and did not post it: the page was known by its path and section.
+    func testASectionOfAPageMustBeInTheKnowledgeToo() {
+        let knowledge = "Site: https://example.org\nLost password: /docs/accounts/#the-password\nDocs: /docs/"
+        func objection(_ text: String) -> String? { BoardAnswerCheck.objection(to: text, knowledge: knowledge, rules: "", secrets: []) }
+        XCTAssertNil(objection("See https://example.org/docs/accounts/#the-password."))
+        for text in ["https://example.org/docs/accounts/#another", "https://example.org/docs/#the-password", "https://example.org/docs/accounts/#the-password-2",
+                     "https://evil.test/docs/accounts/#the-password", "https://example.org/#x"] {
+            XCTAssertNotNil(objection(text), text)
+        }
+    }
+
     func testSecretsRulesAndHiddenCharacters() {
         let rules = BoardHelpPrompt.rules(config: help(), nick: "Pollux", isMention: false)
         func objection(_ text: String) -> String? { BoardAnswerCheck.objection(to: text, knowledge: "", rules: rules, secrets: ["sk-fake-key-123"]) }
