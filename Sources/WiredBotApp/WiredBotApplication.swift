@@ -65,6 +65,8 @@ struct WiredBotApplication: App {
                 Button("Wired Bot Help") { HelpBook.open() }
                     .keyboardShortcut("?", modifiers: .command)
                     .disabled(!HelpBook.isAvailable)
+                Button("Licences") { Licences.open() }
+                    .disabled(Licences.file == nil)
             }
         }
 
@@ -88,6 +90,17 @@ enum HelpBook {
         // A menu bar application is not in front when its menu is used.
         NSApplication.shared.activate(ignoringOtherApps: true)
         NSApplication.shared.showHelp(nil)
+    }
+}
+
+/// The licences of the software made by others, placed in the bundle by
+/// Scripts/build-wired-bot-app.sh. A build without it has nothing to open.
+enum Licences {
+    static var file: URL? { Bundle.main.url(forResource: "THIRD_PARTY_LICENSES", withExtension: "txt") }
+
+    static func open() {
+        guard let file else { return }
+        NSWorkspace.shared.open(file)
     }
 }
 
