@@ -253,7 +253,7 @@ esac
 
 echo "==> Creating distribution archive"
 rm -f "$APP_ZIP_PATH"
-ditto -c -k --keepParent "$APP_DIR" "$APP_ZIP_PATH"
+ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP_DIR" "$APP_ZIP_PATH"
 
 if [[ "$NOTARIZE" == "1" ]]; then
   if [[ -z "$SIGNING_IDENTITY" ]]; then
@@ -272,7 +272,7 @@ if [[ "$NOTARIZE" == "1" ]]; then
   xcrun stapler staple "$APP_DIR"
   xcrun stapler validate "$APP_DIR"
   rm -f "$APP_ZIP_PATH"
-  ditto -c -k --keepParent "$APP_DIR" "$APP_ZIP_PATH"
+  ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP_DIR" "$APP_ZIP_PATH"
 fi
 
 echo "==> Verifying signatures"
