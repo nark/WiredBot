@@ -2,6 +2,11 @@
 
 All notable changes to WiredBot are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.27+54] - 2026-12-24
+
+### Bug Fixes
+- An address with a section is accepted when the bot was taught that section ([`2bff30e`](https://github.com/nark/WiredBot/commit/2bff30ed9e041ac3f114ccf8239a86aaa461960e))
+
 ## [3.0-beta.26+53] - 2026-12-24
 
 ### Bug Fixes
