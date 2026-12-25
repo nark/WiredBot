@@ -144,5 +144,8 @@
     "grdb.swift": "used by the server only",
     "sparkle": "used by Wired Server and Wired Client only",
     "swift-asn1": "Swift Crypto needs it for a part of itself that is not used here"
+  },
+  "vendored_not_shipped": {
+    "WiredSwift/Vendor/Zlib": "used by the library on Windows only"
   }
 }
