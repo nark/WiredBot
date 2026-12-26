@@ -2,6 +2,15 @@
 
 All notable changes to WiredBot are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.28+55] - 2026-12-25
+
+### Documentation
+- The licence covers the present years ([`a550a94`](https://github.com/nark/WiredBot/commit/a550a94bab0846f93e530b8df5c46202aef00020))
+
+
+### Features
+- The licences open from the Help menu ([`565398c`](https://github.com/nark/WiredBot/commit/565398cd0dd264c37ac14c81bd55fc25636e07ae))
+
 ## [3.0-beta.27+54] - 2026-12-24
 
 ### Bug Fixes
