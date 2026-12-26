@@ -919,4 +919,4 @@ A refused server identity, the Keychain and the Mac application are covered in [
 
 ## License
 
-WiredBot is distributed under the BSD license, like the rest of the Wired 3 suite. See [LICENSE](LICENSE).
+WiredBot is distributed under the BSD 2-Clause license, like the rest of the Wired 3 suite: free for personal and commercial use. See [LICENSE](LICENSE).
