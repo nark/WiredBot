@@ -2,6 +2,13 @@
 
 All notable changes to WiredBot are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.29+56] - 2026-12-27
+
+### Documentation
+- The notes of 3.0 beta 29 ([`818184f`](https://github.com/nark/WiredBot/commit/818184f0bcfbaa012cf30fb8f81106acd3107f08))
+
+- The standard BSD 2-Clause text, and the original notice kept in NOTICE ([`93fdc84`](https://github.com/nark/WiredBot/commit/93fdc842a2e26cb82cc20ff5e4542e356d67fce5))
+
 ## [3.0-beta.28+55] - 2026-12-25
 
 ### Documentation
